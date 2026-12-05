@@ -1,5 +1,7 @@
 # Team Git, Dependency & Cross-Module Protocol (Read First — Humans & AI Agents)
 
+> **Brand New to Hackathons, Git, or `uv`?** Read [`team_guides/BEGINNER_SETUP_AND_TESTING.md`](BEGINNER_SETUP_AND_TESTING.md) FIRST for step-by-step installation and 3-terminal testing instructions!
+
 This document governs how **Member 1**, **Member 2**, and **Member 3** build **Vajra** (`https://github.com/anugrahks19/vajra`) inside `sentinel-sandbox` with **ZERO Git merge conflicts**, **ZERO blocking dependencies**, and **100% compliance** with the Zscaler judging harness.
 
 ---
