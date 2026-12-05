@@ -1,4 +1,4 @@
-# Sentinel-X Real-Time SOC Dashboard (Member 3 Exclusive Directory)
+# Vajra Real-Time SOC Dashboard (Member 3 Exclusive Directory)
 
 **Owner:** Member 3 (`feat/member3-audit-soc`)
 

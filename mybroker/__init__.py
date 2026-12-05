@@ -1,1 +1,1 @@
-"""Sentinel-X Inline MCP Security Broker package."""
+"""Vajra: Inline Zero-Trust MCP Security Broker for the Agentic Enterprise."""

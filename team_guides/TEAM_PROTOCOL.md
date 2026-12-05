@@ -1,6 +1,6 @@
 # Team Git, Dependency & Cross-Module Protocol (Read First — Humans & AI Agents)
 
-This document governs how **Member 1**, **Member 2**, and **Member 3** build **Sentinel-X** inside `sentinel-sandbox` with **ZERO Git merge conflicts**, **ZERO blocking dependencies**, and **100% compliance** with the Zscaler judging harness.
+This document governs how **Member 1**, **Member 2**, and **Member 3** build **Vajra** (`https://github.com/anugrahks19/vajra`) inside `sentinel-sandbox` with **ZERO Git merge conflicts**, **ZERO blocking dependencies**, and **100% compliance** with the Zscaler judging harness.
 
 ---
 
@@ -87,8 +87,8 @@ Agent MCP Call ──► mybroker/policy.py
 
 ```bash
 # 1. Clone repo & sync environment once:
-git clone <YOUR_GITHUB_REPO_URL>
-cd sentinel-sandbox
+git clone https://github.com/anugrahks19/vajra.git
+cd vajra
 uv sync
 
 # 2. Switch to YOUR dedicated branch:
