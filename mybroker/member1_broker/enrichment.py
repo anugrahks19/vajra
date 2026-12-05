@@ -81,6 +81,7 @@ def _session_is_tainted(ctx: CallContext) -> bool:
     return bool(
         ctx.session.get("injection_detected")
         or ctx.session.get("saw_external_content")
+        or ctx.session.get("tainted_by_untrusted")
         or ctx.session.get("_m1_saw_external_resource")
     )
 
