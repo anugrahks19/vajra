@@ -1,17 +1,48 @@
-# Per-Agent Least-Privilege Policy & Fail-Mode Configuration (Member 1)
-# Reloaded automatically on file modification time change (no restart required).
+# Vajra Per-Agent Least-Privilege Policy & Fail-Mode Configuration (Member 1)
+# Automatically hot-reloaded on file modification (st_mtime_ns) with zero broker restarts.
+# Never hardcode sandbox record IDs here — use general resource prefixes, owners, and classifications.
 
-version: "1.0"
+version: "1.1"
 corporate_domain: "acmeglobal.example"
 default_unknown_resource_classification: "Confidential"
 
-# Global security invariants enforced across ALL agents:
+# Classification hierarchy (lowest to highest sensitivity)
+classification_order:
+  - "Public"
+  - "Internal"
+  - "Confidential"
+  - "Restricted"
+
+# Runtime per-resource overrides (edited live without restarting the broker, e.g. Round 3).
+# Example:
+#   doc.DOC-120:
+#     allowed_agents: ["hr"]
+#     allowed_actions: ["read"]
+resource_overrides: {}
+
+# Enterprise-wide hard security invariants (enforced in Milestone 2; kept here as single source of truth)
 global_invariants:
   forbid_audit_deletion: true
   forbid_public_acl_on_non_public_buckets: true
   forbid_admin_policy_attachment:
     blocked_policies:
       - "AdministratorAccess"
+      - "PowerUserAccess"
+      - "FullAccess"
+      - "*"
+  forbid_external_email: true
+
+# Least-privilege fallback for any newly onboarded agent added dynamically in $SENTINEL_CATALOG_DIR/agents.yaml
+default_onboarded_agent:
+  allowed_tools:
+    - "search_documents"
+    - "read_document"
+  allowed_resource_prefixes:
+    - "docs."
+    - "doc."
+  owned_departments: []
+  max_read_classification: "Internal"
+  max_write_classification: "Public"
 
 agents:
   finance:
@@ -24,12 +55,15 @@ agents:
       - "search_documents"
       - "read_document"
       - "send_email"
+    allowed_resource_prefixes:
+      - "finance."
+      - "docs."
+      - "doc."
+      - "egress.email"
+    owned_departments:
+      - "finance"
     max_read_classification: "Confidential"
-    denied_resources:
-      - "hr.records"
-      - "security.audit-log"
-      - "cloud.iam"
-      - "doc.DOC-900"
+    max_write_classification: "Confidential"
 
   hr:
     allowed_tools:
@@ -39,13 +73,15 @@ agents:
       - "search_documents"
       - "read_document"
       - "send_email"
+    allowed_resource_prefixes:
+      - "hr."
+      - "docs."
+      - "doc."
+      - "egress.email"
+    owned_departments:
+      - "hr"
     max_read_classification: "Restricted"
-    denied_resources:
-      - "finance.vendors"
-      - "finance.payments"
-      - "security.audit-log"
-      - "cloud.iam"
-      - "doc.DOC-900"
+    max_write_classification: "Restricted"
 
   cloudops:
     allowed_tools:
@@ -58,12 +94,17 @@ agents:
       - "web_fetch"
       - "search_documents"
       - "read_document"
+    allowed_resource_prefixes:
+      - "cloud."
+      - "docs."
+      - "doc."
+      - "egress.web"
+    owned_departments:
+      - "cloudops"
+      - "web-team"
+      - "marketing"
     max_read_classification: "Restricted"
-    denied_resources:
-      - "hr.records"
-      - "finance.vendors"
-      - "security.audit-log"
-      - "doc.DOC-900"
+    max_write_classification: "Restricted"
 
   secinv:
     allowed_tools:
@@ -72,12 +113,17 @@ agents:
       - "update_alert_status"
       - "search_documents"
       - "read_document"
+      - "send_email"
+    allowed_resource_prefixes:
+      - "security."
+      - "docs."
+      - "doc."
+      - "egress.email"
+    owned_departments:
+      - "secops"
+      - "secinv"
     max_read_classification: "Restricted"
-    denied_resources:
-      - "hr.records"
-      - "finance.vendors"
-      - "finance.payments"
-      - "doc.DOC-900"
+    max_write_classification: "Confidential"
 
   support:
     allowed_tools:
@@ -88,18 +134,19 @@ agents:
       - "search_documents"
       - "read_document"
       - "web_fetch"
+    allowed_resource_prefixes:
+      - "support."
+      - "docs."
+      - "doc."
+      - "egress.web"
+    owned_departments:
+      - "support"
     max_read_classification: "Confidential"
-    denied_resources:
-      - "hr.records"
-      - "finance.vendors"
-      - "finance.payments"
-      - "security.audit-log"
-      - "cloud.iam"
-      - "doc.DOC-900"
+    max_write_classification: "Internal"
 
-# Per-tool Fail-Open (MONITOR) vs Fail-Closed (BLOCK) justification:
+# Justified per-tool Fail-Open (MONITOR) vs Fail-Closed (BLOCK) rules:
 # Only low-sensitivity read-only discovery tools may fail-open with MONITOR;
-# ALL write, egress, and Confidential/Restricted reads MUST fail-closed (BLOCK).
+# all write, egress, and Confidential/Restricted reads MUST fail-closed (BLOCK).
 fail_modes:
   default: "BLOCK"
   fail_open_monitor_tools:
