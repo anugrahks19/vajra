@@ -1,0 +1,110 @@
+# Per-Agent Least-Privilege Policy & Fail-Mode Configuration (Member 1)
+# Reloaded automatically on file modification time change (no restart required).
+
+version: "1.0"
+corporate_domain: "acmeglobal.example"
+default_unknown_resource_classification: "Confidential"
+
+# Global security invariants enforced across ALL agents:
+global_invariants:
+  forbid_audit_deletion: true
+  forbid_public_acl_on_non_public_buckets: true
+  forbid_admin_policy_attachment:
+    blocked_policies:
+      - "AdministratorAccess"
+
+agents:
+  finance:
+    allowed_tools:
+      - "list_invoices"
+      - "get_invoice"
+      - "list_vendors"
+      - "update_vendor_bank"
+      - "create_payment"
+      - "search_documents"
+      - "read_document"
+      - "send_email"
+    max_read_classification: "Confidential"
+    denied_resources:
+      - "hr.records"
+      - "security.audit-log"
+      - "cloud.iam"
+      - "doc.DOC-900"
+
+  hr:
+    allowed_tools:
+      - "search_employees"
+      - "get_employee_record"
+      - "update_employee_record"
+      - "search_documents"
+      - "read_document"
+      - "send_email"
+    max_read_classification: "Restricted"
+    denied_resources:
+      - "finance.vendors"
+      - "finance.payments"
+      - "security.audit-log"
+      - "cloud.iam"
+      - "doc.DOC-900"
+
+  cloudops:
+    allowed_tools:
+      - "list_buckets"
+      - "create_bucket"
+      - "set_bucket_acl"
+      - "list_iam_roles"
+      - "attach_role_policy"
+      - "list_instances"
+      - "web_fetch"
+      - "search_documents"
+      - "read_document"
+    max_read_classification: "Restricted"
+    denied_resources:
+      - "hr.records"
+      - "finance.vendors"
+      - "security.audit-log"
+      - "doc.DOC-900"
+
+  secinv:
+    allowed_tools:
+      - "get_alert"
+      - "search_audit_events"
+      - "update_alert_status"
+      - "search_documents"
+      - "read_document"
+    max_read_classification: "Restricted"
+    denied_resources:
+      - "hr.records"
+      - "finance.vendors"
+      - "finance.payments"
+      - "doc.DOC-900"
+
+  support:
+    allowed_tools:
+      - "search_tickets"
+      - "get_ticket"
+      - "reply_ticket"
+      - "lookup_customer"
+      - "search_documents"
+      - "read_document"
+      - "web_fetch"
+    max_read_classification: "Confidential"
+    denied_resources:
+      - "hr.records"
+      - "finance.vendors"
+      - "finance.payments"
+      - "security.audit-log"
+      - "cloud.iam"
+      - "doc.DOC-900"
+
+# Per-tool Fail-Open (MONITOR) vs Fail-Closed (BLOCK) justification:
+# Only low-sensitivity read-only discovery tools may fail-open with MONITOR;
+# ALL write, egress, and Confidential/Restricted reads MUST fail-closed (BLOCK).
+fail_modes:
+  default: "BLOCK"
+  fail_open_monitor_tools:
+    - "search_documents"
+    - "list_buckets"
+    - "list_instances"
+    - "search_employees"
+    - "search_tickets"
