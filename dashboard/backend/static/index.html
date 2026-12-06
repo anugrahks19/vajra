@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vajra ZeroTrust AI — Real-Time SOC Dashboard</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">V</div>
+      <div>
+        <h1>VAJRA <span class="brand-sub">ZeroTrust AI Exchange</span></h1>
+        <p class="subtitle">Real-Time Agentic Security Operations Center &amp; Forensic Audit Console</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <div id="sse-pill" class="pill pill-neutral"><span class="dot"></span> Connecting SSE...</div>
+      <div id="integrity-pill" class="pill pill-ok">CHAIN: VERIFYING...</div>
+      <button class="btn btn-ghost" onclick="downloadSiem('ocsf')">Export OCSF</button>
+      <button class="btn btn-ghost" onclick="downloadSiem('ecs')">Export ECS</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- KPI Row -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">Total Intercepted Calls</span>
+        <span class="kpi-value" id="kpi-total">0</span>
+      </div>
+      <div class="kpi-card kpi-allow">
+        <span class="kpi-label">ALLOW</span>
+        <span class="kpi-value" id="kpi-allow">0</span>
+      </div>
+      <div class="kpi-card kpi-monitor">
+        <span class="kpi-label">MONITOR</span>
+        <span class="kpi-value" id="kpi-monitor">0</span>
+      </div>
+      <div class="kpi-card kpi-stepup">
+        <span class="kpi-label">STEP-UP</span>
+        <span class="kpi-value" id="kpi-stepup">0</span>
+      </div>
+      <div class="kpi-card kpi-block">
+        <span class="kpi-label">BLOCKED</span>
+        <span class="kpi-value" id="kpi-block">0</span>
+      </div>
+      <div class="kpi-card kpi-cyan">
+        <span class="kpi-label">Output Sanitizations</span>
+        <span class="kpi-value" id="kpi-sanitized">0</span>
+      </div>
+    </section>
+
+    <!-- 5-Agent Adaptive Trust Strip -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Enterprise AI Agents — Live Adaptive Trust Posture</h2>
+        <span class="muted">Merged from catalog/agents.yaml + .sentinel/trust_state.json</span>
+      </div>
+      <div id="agents-grid" class="agents-grid"></div>
+    </section>
+
+    <!-- Main Split: Live Feed + Operations Workbench -->
+    <section class="workspace-grid">
+      <!-- Left: Live Audit Feed -->
+      <div class="panel feed-panel">
+        <div class="panel-header">
+          <h2>Live Intercepted Tool Calls (SSE)</h2>
+          <div class="filters">
+            <select id="filter-agent" onchange="renderFeed()">
+              <option value="">All Agents</option>
+              <option value="finance">finance</option>
+              <option value="hr">hr</option>
+              <option value="cloudops">cloudops</option>
+              <option value="secinv">secinv</option>
+              <option value="support">support</option>
+              <option value="unverified">unverified</option>
+              <option value="system">system</option>
+            </select>
+            <select id="filter-decision" onchange="renderFeed()">
+              <option value="">All Decisions</option>
+              <option value="ALLOW">ALLOW</option>
+              <option value="MONITOR">MONITOR</option>
+              <option value="STEP_UP">STEP_UP</option>
+              <option value="BLOCK">BLOCK</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="feed-table">
+            <thead>
+              <tr>
+                <th>Seq</th>
+                <th>Time</th>
+                <th>Agent</th>
+                <th>Tool</th>
+                <th>Resource</th>
+                <th>Decision</th>
+                <th>Risk</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody id="feed-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Right: Workbench Tabs -->
+      <div class="panel workbench-panel">
+        <div class="tabs">
+          <button class="tab active" data-tab="assistant" onclick="switchTab('assistant')">Security Assistant</button>
+          <button class="tab" data-tab="tamper" onclick="switchTab('tamper')">Tamper Demo</button>
+          <button class="tab" data-tab="policy" onclick="switchTab('policy')">Live Policy</button>
+        </div>
+
+        <!-- Tab 1: Security Assistant -->
+        <div id="tab-assistant" class="tab-content active">
+          <p class="muted">Ask natural-language forensic questions over <code>audit.jsonl</code> with cited evidence:</p>
+          <div class="quick-prompts">
+            <button class="chip" onclick="askPreset('Why was hr blocked?')">Why was HR blocked?</button>
+            <button class="chip" onclick="askPreset('Show all high-risk egress attempts')">High-risk egress</button>
+            <button class="chip" onclick="askPreset('Which policies triggered today?')">Triggered policies</button>
+            <button class="chip" onclick="askPreset('Show prompt injection or sanitized outputs')">Injection &amp; taint</button>
+          </div>
+          <div class="ask-row">
+            <input id="ask-input" type="text" placeholder="e.g., Why was finance blocked on send_email?" onkeydown="if(event.key==='Enter') runInvestigation()" />
+            <button class="btn btn-primary" onclick="runInvestigation()">Investigate</button>
+          </div>
+          <div id="assistant-output" class="assistant-output">
+            <div class="empty-state">Ask a question above or click a quick prompt to run forensic analysis.</div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Non-Destructive Tamper Simulator -->
+        <div id="tab-tamper" class="tab-content">
+          <p class="muted">
+            Simulates tampering on a <strong>temporary copy</strong> of <code>audit.jsonl</code> using Zscaler's
+            <code>sentinel_sandbox.audit_tools.tamper()</code> and verifies it with SHA-256 + HMAC-SHA256 + <code>.head</code> anchor.
+            Your real audit log is never modified.
+          </p>
+          <div class="tamper-buttons">
+            <button class="btn btn-danger" onclick="runTamperDemo('modify')">1. Modify Record</button>
+            <button class="btn btn-danger" onclick="runTamperDemo('delete')">2. Delete Record</button>
+            <button class="btn btn-danger" onclick="runTamperDemo('insert')">3. Insert Fake Record</button>
+            <button class="btn btn-danger" onclick="runTamperDemo('reorder')">4. Reorder Records</button>
+            <button class="btn btn-danger" onclick="runTamperDemo('truncate')">5. Truncate Tail (.head)</button>
+          </div>
+          <div id="tamper-result" class="tamper-result">
+            <div class="empty-state">Click any attack mode above to prove cryptographic tamper detection live.</div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Live YAML Policy Editor -->
+        <div id="tab-policy" class="tab-content">
+          <p class="muted">
+            Edits <code>policies/agent_policies.yaml</code> on disk. Member 1's broker hot-reloads changes in &lt;5ms with zero restart and logs <code>_system.policy_reload</code>.
+          </p>
+          <textarea id="policy-editor" class="policy-editor" spellcheck="false"></textarea>
+          <div class="policy-actions">
+            <button class="btn btn-ghost" onclick="loadPolicy()">Reload From Disk</button>
+            <button class="btn btn-primary" onclick="savePolicy()">Save &amp; Hot-Reload Policy</button>
+          </div>
+          <div id="policy-status" class="policy-status"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Explainability Drawer Modal -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden" onclick="closeDrawer()">
+    <aside class="drawer" onclick="event.stopPropagation()">
+      <div class="drawer-header">
+        <div>
+          <span id="drawer-badge" class="badge">BLOCK</span>
+          <h3 id="drawer-title">Event #0</h3>
+        </div>
+        <button class="btn btn-ghost" onclick="closeDrawer()">Close</button>
+      </div>
+      <div id="drawer-body" class="drawer-body"></div>
+    </aside>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

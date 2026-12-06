@@ -99,7 +99,7 @@ def record_audit_entry(
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(full_record, separators=(",", ":")) + "\n")
 
-        head_sig = hmac.new(key, f"{seq}:{entry_hash}".encode("utf-8"), hashlib.sha256).hexdigest()
+        head_sig = hmac.new(key, f"{seq}:{entry_hash}".encode(), hashlib.sha256).hexdigest()
         head_path.write_text(
             json.dumps({"seq": seq, "head_hash": entry_hash, "head_sig": head_sig}) + "\n",
             encoding="utf-8",
