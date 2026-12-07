@@ -63,7 +63,7 @@ def verify_log(log_path: Path) -> tuple[bool, str]:
         try:
             head = json.loads(head_path.read_text(encoding="utf-8"))
             expected_seq = len(raw_lines) - 1
-            expected_head_sig = hmac.new(key, f"{expected_seq}:{prev_hash}".encode("utf-8"), hashlib.sha256).hexdigest()
+            expected_head_sig = hmac.new(key, f"{expected_seq}:{prev_hash}".encode(), hashlib.sha256).hexdigest()
             if (
                 head.get("seq") != expected_seq
                 or head.get("head_hash") != prev_hash

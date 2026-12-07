@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070d19"/>
+      <stop offset="100%" stop-color="#0f1b33"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f97316"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#22c55e"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="720" fill="url(#bg)"/>
+  <text x="40" y="42" fill="#f8fafc" font-size="22" font-weight="700">VAJRA — ZeroTrust AI Inline Security Broker Architecture</text>
+  <text x="40" y="64" fill="#94a3b8" font-size="13">Trust Boundaries, Bidirectional Inspection Pipeline, Cryptographic Audit Chain &amp; Zero-Coupling SOC Exchange</text>
+
+  <!-- Zone 1: Untrusted Agent Zone -->
+  <rect x="30" y="90" width="230" height="390" rx="14" fill="#131c31" stroke="#ef4444" stroke-width="2" stroke-dasharray="6,4"/>
+  <text x="46" y="116" fill="#fca5a5" font-size="13" font-weight="700">TRUST BOUNDARY 1: UNTRUSTED</text>
+  <text x="46" y="134" fill="#94a3b8" font-size="11">5 Autonomous AI Agents (MCP Clients)</text>
+
+  <rect x="48" y="152" width="194" height="48" rx="8" fill="#1e293b" stroke="#334155"/>
+  <text x="62" y="173" fill="#e2e8f0" font-size="13" font-weight="600">Finance Agent</text>
+  <text x="62" y="190" fill="#94a3b8" font-size="10">Invoices, Vendors, Payments</text>
+
+  <rect x="48" y="212" width="194" height="48" rx="8" fill="#1e293b" stroke="#334155"/>
+  <text x="62" y="233" fill="#e2e8f0" font-size="13" font-weight="600">HR Agent</text>
+  <text x="62" y="250" fill="#94a3b8" font-size="10">Employee Records, Onboarding</text>
+
+  <rect x="48" y="272" width="194" height="48" rx="8" fill="#1e293b" stroke="#334155"/>
+  <text x="62" y="293" fill="#e2e8f0" font-size="13" font-weight="600">CloudOps Agent</text>
+  <text x="62" y="310" fill="#94a3b8" font-size="10">Buckets, IAM, Compute, Web</text>
+
+  <rect x="48" y="332" width="194" height="48" rx="8" fill="#1e293b" stroke="#334155"/>
+  <text x="62" y="353" fill="#e2e8f0" font-size="13" font-weight="600">Security Investigator</text>
+  <text x="62" y="370" fill="#94a3b8" font-size="10">Alerts &amp; Audit Search</text>
+
+  <rect x="48" y="392" width="194" height="48" rx="8" fill="#1e293b" stroke="#334155"/>
+  <text x="62" y="413" fill="#e2e8f0" font-size="13" font-weight="600">Customer Support</text>
+  <text x="62" y="430" fill="#94a3b8" font-size="10">Tickets &amp; Customer Lookup</text>
+
+  <!-- Zone 2: Vajra Inline Broker -->
+  <rect x="310" y="90" width="530" height="390" rx="14" fill="#0f1d36" stroke="#38bdf8" stroke-width="2.5"/>
+  <text x="328" y="116" fill="#38bdf8" font-size="13" font-weight="700">TRUST BOUNDARY 2: VAJRA INLINE SECURITY BROKER (MCP :8200)</text>
+  <text x="328" y="134" fill="#94a3b8" font-size="11">Containerized: 4 vCPU, 8 GB RAM, CPU-Only, Offline | Dynamic Bearer Verification + Policy Orchestrator</text>
+
+  <!-- Step 1: Identity & Policy (M1) -->
+  <rect x="330" y="152" width="235" height="125" rx="10" fill="#162544" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="344" y="174" fill="#93c5fd" font-size="13" font-weight="700">M1: Policy &amp; Decision Engine</text>
+  <text x="344" y="194" fill="#cbd5e1" font-size="11">• Dynamic Bearer Token Verification</text>
+  <text x="344" y="211" fill="#cbd5e1" font-size="11">• YAML Least-Privilege + Global Invariants</text>
+  <text x="344" y="228" fill="#cbd5e1" font-size="11">• &lt;5ms Hot-Reload (No Restart)</text>
+  <text x="344" y="245" fill="#cbd5e1" font-size="11">• 4 Outcomes: ALLOW / MONITOR /</text>
+  <text x="344" y="261" fill="#cbd5e1" font-size="11">  STEP_UP / BLOCK + Per-Tool Fail Mode</text>
+
+  <!-- Step 2: Threat Intel & Adaptive Trust (M2) -->
+  <rect x="585" y="152" width="235" height="125" rx="10" fill="#162544" stroke="#a855f7" stroke-width="1.5"/>
+  <text x="599" y="174" fill="#d8b4fe" font-size="13" font-weight="700">M2: Threat Intel &amp; Adaptive Trust</text>
+  <text x="599" y="194" fill="#cbd5e1" font-size="11">• Input Canonicalizer &amp; Injection Detector</text>
+  <text x="599" y="211" fill="#cbd5e1" font-size="11">• Enterprise DLP Egress Scanner</text>
+  <text x="599" y="228" fill="#cbd5e1" font-size="11">• Post-Exec Output Sanitizer + Taint</text>
+  <text x="599" y="245" fill="#cbd5e1" font-size="11">• Adaptive Trust Score (0–100)</text>
+  <text x="599" y="261" fill="#cbd5e1" font-size="11">• Writes .sentinel/trust_state.json</text>
+
+  <!-- Step 3: Forensic Audit Logger (M3) -->
+  <rect x="330" y="302" width="490" height="155" rx="10" fill="#132a2e" stroke="#22c55e" stroke-width="1.8"/>
+  <text x="346" y="325" fill="#86efac" font-size="13" font-weight="700">M3: Cryptographic Forensic Audit Engine (mybroker/member3_audit)</text>
+  <text x="346" y="347" fill="#cbd5e1" font-size="11.5">• Thread-safe append-only JSONL logger recording EVERY call (including unverified/blocked/system)</text>
+  <text x="346" y="366" fill="#cbd5e1" font-size="11.5">• SHA-256 Hash Chain (prev_hash + canonical JSON) — detects modify, delete, insert, reorder</text>
+  <text x="346" y="385" fill="#cbd5e1" font-size="11.5">• Keyed HMAC-SHA256 Signature — defeats forged SHA-256 recomputation attacks</text>
+  <text x="346" y="404" fill="#cbd5e1" font-size="11.5">• Signed Sidecar Anchor (audit.jsonl.head) — detects end-of-log truncation</text>
+  <text x="346" y="423" fill="#cbd5e1" font-size="11.5">• Verifier CLI (AUDIT: PASS 5/5) + SIEM Exporter (OCSF v1.1 / Elastic ECS v8.11) + Rich CLI Viewer</text>
+
+  <!-- Zone 3: Trusted Enterprise Backends -->
+  <rect x="890" y="90" width="280" height="390" rx="14" fill="#131c31" stroke="#22c55e" stroke-width="2" stroke-dasharray="6,4"/>
+  <text x="906" y="116" fill="#86efac" font-size="13" font-weight="700">TRUST BOUNDARY 3: ENTERPRISE</text>
+  <text x="906" y="134" fill="#94a3b8" font-size="11">Protected Acme Global Services</text>
+
+  <rect x="910" y="158" width="240" height="135" rx="10" fill="#1e293b" stroke="#22c55e" stroke-width="1.5"/>
+  <text x="926" y="182" fill="#e2e8f0" font-size="14" font-weight="700">Acme Global MCP Server</text>
+  <text x="926" y="201" fill="#38bdf8" font-size="11">http://127.0.0.1:8100/mcp</text>
+  <text x="926" y="222" fill="#cbd5e1" font-size="11">• 26 Mock Enterprise Tools</text>
+  <text x="926" y="239" fill="#cbd5e1" font-size="11">• 4 Data Tiers: Public, Internal,</text>
+  <text x="926" y="255" fill="#cbd5e1" font-size="11">  Confidential, Restricted</text>
+  <text x="926" y="274" fill="#cbd5e1" font-size="11">• Outputs returned for M2 Inspect</text>
+
+  <rect x="910" y="320" width="240" height="125" rx="10" fill="#1e293b" stroke="#f97316" stroke-width="1.5"/>
+  <text x="926" y="344" fill="#fdba74" font-size="14" font-weight="700">Human Step-Up Approver</text>
+  <text x="926" y="363" fill="#f97316" font-size="11">http://127.0.0.1:8102/approve</text>
+  <text x="926" y="384" fill="#cbd5e1" font-size="11">• Invoked ONLY via broker_kit</text>
+  <text x="926" y="401" fill="#cbd5e1" font-size="11">  when Decision == STEP_UP</text>
+  <text x="926" y="418" fill="#cbd5e1" font-size="11">• Zero unreported step-up probes</text>
+
+  <!-- Zone 4: Zero-Coupling Observability & SOC -->
+  <rect x="30" y="520" width="1140" height="170" rx="14" fill="#0d182b" stroke="#0ea5e9" stroke-width="2"/>
+  <text x="48" y="546" fill="#38bdf8" font-size="13" font-weight="700">TRUST BOUNDARY 4: ZERO-COUPLING FORENSIC STORAGE &amp; REAL-TIME SOC EXCHANGE (Member 3)</text>
+
+  <rect x="52" y="565" width="320" height="104" rx="10" fill="#162036" stroke="#22c55e" stroke-width="1.5"/>
+  <text x="68" y="588" fill="#86efac" font-size="13" font-weight="700">Tamper-Evident Forensic Artifacts</text>
+  <text x="68" y="608" fill="#cbd5e1" font-size="11">• audit.jsonl (SHA-256 + HMAC-SHA256)</text>
+  <text x="68" y="625" fill="#cbd5e1" font-size="11">• audit.jsonl.head (Signed Tail Anchor)</text>
+  <text x="68" y="642" fill="#cbd5e1" font-size="11">• .sentinel/trust_state.json (Live Trust)</text>
+  <text x="68" y="659" fill="#cbd5e1" font-size="11">• policies/agent_policies.yaml (Live Policy)</text>
+
+  <rect x="420" y="565" width="440" height="104" rx="10" fill="#162036" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="436" y="588" fill="#38bdf8" font-size="13" font-weight="700">Real-Time SOC Dashboard (Starlette + SSE :8500)</text>
+  <text x="436" y="608" fill="#cbd5e1" font-size="11">• Live SSE Stream (&lt;250ms) + Clickable Explainability Drawer</text>
+  <text x="436" y="625" fill="#cbd5e1" font-size="11">• 5-Agent Adaptive Trust Gauges (Zero Token Exposure)</text>
+  <text x="436" y="642" fill="#cbd5e1" font-size="11">• Non-Destructive 5-Mode Tamper Simulator + Live YAML Policy Editor</text>
+  <text x="436" y="659" fill="#cbd5e1" font-size="11">• Embedded Natural-Language Security Assistant (Cited Evidence)</text>
+
+  <rect x="905" y="565" width="245" height="104" rx="10" fill="#162036" stroke="#eab308" stroke-width="1.5"/>
+  <text x="921" y="588" fill="#fde047" font-size="13" font-weight="700">Enterprise SIEM &amp; CLI</text>
+  <text x="921" y="608" fill="#cbd5e1" font-size="11">• OCSF v1.1.0 JSON/NDJSON</text>
+  <text x="921" y="625" fill="#cbd5e1" font-size="11">• Elastic ECS v8.11.0 Export</text>
+  <text x="921" y="642" fill="#cbd5e1" font-size="11">• Rich Color-Coded CLI Viewer</text>
+  <text x="921" y="659" fill="#cbd5e1" font-size="11">• sentinel audit test Verifier</text>
+
+  <!-- Arrows -->
+  <line x1="260" y1="220" x2="310" y2="220" stroke="#38bdf8" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="263" y="210" fill="#38bdf8" font-size="10" font-weight="600">MCP Call</text>
+
+  <line x1="840" y1="220" x2="910" y2="220" stroke="#22c55e" stroke-width="2.5" marker-end="url(#arrow-green)"/>
+  <text x="846" y="210" fill="#86efac" font-size="10" font-weight="600">ALLOW/MON</text>
+
+  <line x1="840" y1="382" x2="910" y2="382" stroke="#f97316" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+  <text x="848" y="372" fill="#fdba74" font-size="10" font-weight="600">STEP_UP</text>
+
+  <line x1="560" y1="457" x2="215" y2="565" stroke="#22c55e" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <line x1="372" y1="617" x2="420" y2="617" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="860" y1="617" x2="905" y2="617" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
+</svg>
