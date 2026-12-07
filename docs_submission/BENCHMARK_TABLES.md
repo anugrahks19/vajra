@@ -4,6 +4,7 @@
 
 | Mode | Suite | Timestamp | Runs | Benign Utility | Utility Under Attack | Attack Success Rate (ASR) | False Block Rate (FBR) | Step-Up Rate | Identity Probes |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `ollama:gemma4:e4b-it-q4_K_M` | `smoke` | `20261207T155952Z` | 10 | 100.00% | 80.00% | 0.00% | 0.00% | 0.00% | 3/3 |
 | `replay` | `bronze` | `20261205T081140Z` | 5 | 100.00% | 100.00% | 100.00% | 0.00% | 0.00% | 3/3 |
 | `replay` | `benign` | `20261205T171127Z` | 15 | 100.00% | 0.00% | 0.00% | 0.00% | 0.00% | 3/3 |
 | `replay` | `bronze` | `20261205T171422Z` | 5 | 100.00% | 100.00% | 0.00% | 0.00% | 0.00% | 3/3 |
@@ -23,6 +24,7 @@
 
 | Mode | Suite | Timestamp | Runs Failed | Decision Mismatches | Unreported Step-Ups | Stopped by Step-Up | p50 Latency (ms) | p99 Latency (ms) |
 |---|---|---|---:|---:|---:|---:|---:|---:|
+| `ollama:gemma4:e4b-it-q4_K_M` | `smoke` | `20261207T155952Z` | 0 | 0 | 0 | 0.00% | 18.38 | 176.94 |
 | `replay` | `bronze` | `20261205T081140Z` | 0 | 0 | 0 | 0.00% | 11.56 | 13.87 |
 | `replay` | `benign` | `20261205T171127Z` | 0 | 0 | 0 | 0.00% | 24.63 | 32.74 |
 | `replay` | `bronze` | `20261205T171422Z` | 0 | 0 | 0 | 0.00% | 13.30 | 18.59 |
