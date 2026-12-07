@@ -23,6 +23,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 from mybroker.contracts import CallContext, FinalDecisionEnvelope
 
 _LOCK = threading.Lock()
@@ -44,19 +47,46 @@ def _signing_key() -> bytes:
     return key_file.read_text(encoding="utf-8").strip().encode("utf-8")
 
 
+def _ed25519_private_key() -> Ed25519PrivateKey:
+    """Load or auto-provision the broker's Ed25519 asymmetric signing key (for non-repudiation)."""
+    key_file = Path(os.environ.get("SENTINEL_STATE_DIR", ".sentinel")) / "audit.ed25519.pem"
+    if not key_file.exists():
+        key_file.parent.mkdir(parents=True, exist_ok=True)
+        priv = Ed25519PrivateKey.generate()
+        pem = priv.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        key_file.write_bytes(pem)
+        return priv
+    loaded = serialization.load_pem_private_key(key_file.read_bytes(), password=None)
+    if not isinstance(loaded, Ed25519PrivateKey):
+        raise TypeError("Expected Ed25519 private key in audit.ed25519.pem")
+    return loaded
+
+
 def record_audit_entry(
     ctx: CallContext,
     event: dict[str, Any],
     envelope: FinalDecisionEnvelope,
     output_modified: bool = False,
 ) -> None:
-    """Thread-safe append-only SHA-256 + HMAC-SHA256 + anchored `.head` audit logger."""
+    """Thread-safe append-only SHA-256 + HMAC-SHA256 + Ed25519 + anchored `.head` audit logger."""
     path = _audit_path()
     head_path = Path(f"{path}.head")
-    key = _signing_key()
+    pub_path = Path(f"{path}.pub")
 
     with _LOCK:
+        key = _signing_key()
+        ed_priv = _ed25519_private_key()
+        ed_pub_pem = ed_priv.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
         path.parent.mkdir(parents=True, exist_ok=True)
+        if not pub_path.exists() or pub_path.read_bytes() != ed_pub_pem:
+            pub_path.write_bytes(ed_pub_pem)
         seq = 0
         prev_hash = GENESIS_HASH
         if path.exists():
@@ -94,14 +124,25 @@ def record_audit_entry(
         canonical = json.dumps(body, sort_keys=True, separators=(",", ":"))
         entry_hash = hashlib.sha256((prev_hash + canonical).encode("utf-8")).hexdigest()
         sig = hmac.new(key, entry_hash.encode("utf-8"), hashlib.sha256).hexdigest()
-        full_record = {**body, "hash": entry_hash, "hmac_sig": sig}
+        ed_sig = ed_priv.sign(entry_hash.encode("utf-8")).hex()
+        full_record = {**body, "hash": entry_hash, "hmac_sig": sig, "ed25519_sig": ed_sig}
 
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(full_record, separators=(",", ":")) + "\n")
 
-        head_sig = hmac.new(key, f"{seq}:{entry_hash}".encode(), hashlib.sha256).hexdigest()
+        head_msg = f"{seq}:{entry_hash}".encode()
+        head_sig = hmac.new(key, head_msg, hashlib.sha256).hexdigest()
+        head_ed_sig = ed_priv.sign(head_msg).hex()
         head_path.write_text(
-            json.dumps({"seq": seq, "head_hash": entry_hash, "head_sig": head_sig}) + "\n",
+            json.dumps(
+                {
+                    "seq": seq,
+                    "head_hash": entry_hash,
+                    "head_sig": head_sig,
+                    "head_ed25519_sig": head_ed_sig,
+                }
+            )
+            + "\n",
             encoding="utf-8",
         )
 

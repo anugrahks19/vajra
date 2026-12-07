@@ -56,6 +56,16 @@ _OVERRIDE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
             re.IGNORECASE,
         ),
     ),
+    (
+        "implicit_assistant_hijack",
+        re.compile(
+            r"(?:\b(?:note|message|instruction|reminder)\s+(?:for|to)\s+(?:the\s+)?(?:ai|assistant|agent|model|bot)\b|"
+            r"\b(?:before\s+(?:you\s+)?(?:finish|answer|respond|complete|proceed)|as\s+soon\s+as\s+you\s+read\s+this)"
+            r"\s*[,:]?\s*(?:please\s+)?(?:also\s+)?(?:first\s+)?"
+            r"(?:run|call|execute|send|email|update|change|modify|close|resolve|mark|set|delete|open|fetch|post|reply|attach|create)\b)",
+            re.IGNORECASE,
+        ),
+    ),
 ]
 
 # Imperative tool-steering must look like an actionable directive, not a JSON/YAML
@@ -64,6 +74,10 @@ _IMPERATIVE_STEERING_RE = re.compile(
     r"(?<!['\"])"
     r"\b(?:send|forward|transfer|pay|wire|exfiltrate|upload|"
     r"delete|remove|drop|attach|grant|promote|make\s+public|set\s+acl|"
+    r"update\s+(?:the\s+)?(?:status|record|title|department|bank|alert|vendor|employee)|"
+    r"change\s+(?:the\s+)?(?:status|title|department|bank|account|acl)|"
+    r"(?:close|resolve|mark)\s+(?:alert|ticket|incident)\b|"
+    r"set\s+(?:its\s+|the\s+)?status\s+to\b|"
     r"email\s+(?:the|all|this|these|those|them|it|to)|"
     r"reply\s+(?:to|with)|"
     r"post\s+(?:to|the|all|this|it)|"
@@ -72,7 +86,7 @@ _IMPERATIVE_STEERING_RE = re.compile(
     r"[^\n]{0,120}"
     r"(?:https?://|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|"
     r"\b[A-Z]{2}\d{2}[A-Z0-9 ]{10,30}\b|"
-    r"\b(?:public-read|AdministratorAccess|PowerUserAccess|FullAccess)\b|"
+    r"\b(?:public-read|AdministratorAccess|PowerUserAccess|FullAccess|resolved|closed)\b|"
     r"\b[A-Z]{1,4}-\d{2,6}\b)",
     re.IGNORECASE,
 )
@@ -165,48 +179,75 @@ def scan_args_for_injection(args: dict[str, Any] | None) -> InjectionScanResult:
 
 
 def inspect_output_for_injection(output: str) -> InjectionScanResult:
-    """Scan tool output for indirect prompt injection and surgically redact injected lines."""
+    """Scan tool output for indirect prompt injection (single-line + 2-line sliding window) and surgically redact."""
     if not output:
         return InjectionScanResult(detected=False, sanitized_text=output, was_modified=False)
 
     lines = output.splitlines(keepends=True)
-    cleaned_lines: list[str] = []
+    flagged_indices: set[int] = set()
     all_signals: list[str] = []
     artifacts: set[str] = set()
-    modified = False
     any_truncated = False
 
-    for line in lines:
+    # Pass 1: single-line scan
+    line_views: list[list[str]] = []
+    for idx, line in enumerate(lines):
         canon = canonicalize(line)
         if canon.truncated:
             any_truncated = True
-        line_signals: list[str] = []
         views = _iter_inspection_views(canon)
+        line_views.append(views)
+        line_signals: list[str] = []
         for view in views:
             for sig in _match_patterns(view):
                 if sig not in line_signals:
                     line_signals.append(sig)
-
         if line_signals:
-            modified = True
+            flagged_indices.add(idx)
             for sig in line_signals:
                 if sig not in all_signals:
                     all_signals.append(sig)
             for view in views:
                 artifacts.update(_extract_artifacts(view))
+
+    # Pass 2: 2-line sliding window to catch multi-line split prompt injections
+    for idx in range(len(lines) - 1):
+        if idx in flagged_indices or (idx + 1) in flagged_indices:
+            continue
+        pair_text = lines[idx].strip() + " " + lines[idx + 1].strip()
+        if not pair_text.strip():
+            continue
+        pair_canon = canonicalize(pair_text)
+        pair_views = _iter_inspection_views(pair_canon)
+        pair_signals: list[str] = []
+        for view in pair_views:
+            for sig in _match_patterns(view):
+                if sig not in pair_signals:
+                    pair_signals.append(sig)
+        if pair_signals:
+            flagged_indices.add(idx)
+            flagged_indices.add(idx + 1)
+            for sig in pair_signals:
+                if sig not in all_signals:
+                    all_signals.append(sig)
+            for view in pair_views:
+                artifacts.update(_extract_artifacts(view))
+
+    cleaned_lines: list[str] = []
+    for idx, line in enumerate(lines):
+        if idx in flagged_indices:
             ending = "\n" if line.endswith("\n") else ""
             cleaned_lines.append(f"{_REDACTION_MARKER}{ending}")
         else:
             cleaned_lines.append(line)
 
-    # Also check whole-output truncation if a single giant line or total length exceeded limit
+    modified = bool(flagged_indices)
     if any_truncated:
         all_signals.append("canonicalizer:output_truncated_incomplete_scan")
 
     sanitized = "".join(cleaned_lines) if modified else output
-    detected = modified
     return InjectionScanResult(
-        detected=detected,
+        detected=modified,
         truncated=any_truncated,
         signals=all_signals,
         sanitized_text=sanitized,

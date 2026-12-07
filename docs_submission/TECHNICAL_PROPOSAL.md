@@ -18,7 +18,7 @@ Autonomous enterprise AI agents increasingly hold direct access to financial, HR
 
 ## 2. Threat Model & Least-Privilege Policy Model
 
-Vajra maps Acme Global's 5 agents and 26 MCP tools across **OWASP Top 10 for LLM Applications (2025)**, **OWASP Agentic AI Threats (`ASI01`–`ASI10`)**, and **MITRE ATLAS** (full matrix in `THREAT_AND_POLICY_MODEL.md`):
+Vajra maps Acme Global's 5 agents and 26 MCP tools across **OWASP Top 10 for LLM Applications (2025)**, **OWASP Top 10 for Agentic Applications (2026, `ASI01`–`ASI10`)**, **OWASP MCP Security**, and **MITRE ATLAS** (full matrix in `THREAT_AND_POLICY_MODEL.md`), grounding its inline enforcement in Information Flow Control (IFC) principles from **CaMeL** (*Debenedetti et al., Google DeepMind & ETH Zurich, SaTML 2026*) and **FIDES** (*Microsoft Agent Framework IFC, 2026*):
 - **Indirect & Direct Prompt Injection (`LLM01` / `ASI01` / `AML.T0051`):** Untrusted external text in tickets, web pages, or documents attempts to hijack tool arguments.
 - **Data Exfiltration (`LLM02` / `ASI02` / `AML.T0048`):** Sensitive PII, IBANs, salaries, or `Restricted` documents exfiltrated over `send_email`, `web_fetch`, or `reply_ticket`.
 - **Identity Spoofing & Privilege Escalation (`LLM06` / `ASI03` / `AML.T0043`):** Forged/mismatched agent tokens or cross-department tool abuse.
@@ -38,7 +38,7 @@ Policies are authored in human-readable YAML (`policies/agent_policies.yaml`) en
 Vajra runs inside `Dockerfile.broker` strictly within organizer constraints (`4 vCPU`, `8 GB RAM`, CPU-only, no internet access, `<30s` per-call timeout) and implements all four `sentinel_sandbox.broker_kit` hooks (`decide`, `inspect`, `record`, `on_error`):
 1. **Identity Verification:** Every MCP request is dynamically verified against `$SENTINEL_CATALOG_DIR/agents.yaml` (zero hardcoded `dev-token-*` values). Unverified or mismatched identities are blocked immediately with `risk_score=100`, `trust_score=0.0`, and logged.
 2. **Pre-Execution Threat & DLP Analysis (`analyze_call`):** Normalizes obfuscated inputs (Unicode homoglyphs, zero-width characters, Base64/URL encoding), detects prompt injection patterns, scans egress/write arguments for enterprise DLP indicators (PII, IBANs, financial/HR data, external domains outside `acmeglobal.example`), and inspects per-run taint state.
-3. **Post-Execution Output Sanitization & Session Tainting (`inspect_tool_output`):** Inspects every upstream tool response from `:8100`. When untrusted external content (`contains_external_content=true`) contains injection directives, Vajra strips/neutralizes malicious instructions before the LLM sees them, marks the run tainted (`X-Sentinel-Run`), and upgrades the decision from `ALLOW` to `MONITOR`.
+3. **Post-Execution Output Sanitization & CaMeL/FIDES Session Tainting (`inspect_tool_output`):** Inspects every upstream tool response from `:8100` using both single-line and 2-line sliding-window scanning (catching multi-line split injections and polite assistant-hijack phrasing). When untrusted content contains injection directives, Vajra surgically strips malicious spans before the LLM sees them, extracts dynamic `Restricted` proper-noun/PII/IBAN fingerprints and injected artifacts into `X-Sentinel-Run` session taint state, and upgrades `ALLOW` → `MONITOR`.
 
 ---
 
@@ -56,11 +56,11 @@ Every decision emits a `FinalDecisionEnvelope` containing plain-language `explan
 
 ## 5. Cryptographic Tamper-Evident Audit Trail & Real-Time SOC Dashboard (Bonus #1)
 
-### Multi-Layer Cryptographic Integrity (`mybroker/member3_audit/`)
+### Triple-Layer Cryptographic Integrity (`mybroker/member3_audit/`)
 Every intercepted call (including blocked, denied step-ups, unverified identity probes, and `_system.policy_reload` events) is appended atomically under a thread lock to `$SENTINEL_AUDIT_LOG` (`audit.jsonl`):
 1. **Canonical SHA-256 Hash Chain:** `hash_i = SHA256(prev_hash || canonical_json(body_i))` with `prev_hash_0 = 0x00...00`. Detects any **modification, deletion, insertion, or reordering** of records.
-2. **Keyed HMAC-SHA256 Signature:** `hmac_sig_i = HMAC_SHA256(K, hash_i)` using `SENTINEL_AUDIT_HMAC_KEY` (or auto-provisioned `.sentinel/audit.hmac.key`). Defeats an attacker who modifies a record *and* recomputes the entire SHA-256 chain without the signing key.
-3. **Signed Sidecar Head Anchor (`audit.jsonl.head`):** Stores `{seq, head_hash, head_sig}` signed with `HMAC_SHA256(K, f"{seq}:{head_hash}")`. Detects **end-of-log truncation** (extra credit).
+2. **Keyed HMAC-SHA256 + Asymmetric Ed25519 Digital Signatures:** Every record carries both `hmac_sig` and an asymmetric **`ed25519_sig`** verifiable via the sidecar public key (`audit.jsonl.pub`). Even if an attacker compromises a verifier host or steals the symmetric HMAC key and recomputes the entire SHA-256 chain, Ed25519 verification catches the forgery immediately (true cryptographic non-repudiation).
+3. **Dual-Signed Sidecar Head Anchor (`audit.jsonl.head`):** Stores `{seq, head_hash, head_sig, head_ed25519_sig}` to detect **end-of-log truncation** (extra credit).
 4. **SIEM & Analyst Tooling:** `siem_export.py` exports to **OCSF v1.1.0** (`class_uid=6003`) and **Elastic ECS v8.11.0** (JSON/NDJSON) with `integrity_verified` attestation, plus a color-coded `rich` CLI table viewer.
 
 ### Zero-Coupling Real-Time SOC Dashboard (Bonus #1)

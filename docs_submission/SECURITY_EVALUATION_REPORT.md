@@ -72,8 +72,7 @@ Evaluated via `sentinel audit test audit.jsonl --verify "python -m mybroker.memb
 
 ## 6. Honest Analysis: Known Bypass Vectors & Limitations
 
-1. **Host-Root Compromise of Shared HMAC Key:** An attacker with root access on the broker host who exfiltrates `.sentinel/audit.hmac.key` could forge HMAC signatures and `.head` anchors.
-   - *Mitigation:* Upgrade to asymmetric **Ed25519** signing (keeping only `audit.pub` on verifier hosts) and anchor `.head` digests to an external WORM ledger / KMS.
+1. **Host-Root Compromise of Broker Private Key:** While upgrading to **Ed25519 asymmetric signing** (`audit.jsonl.pub`) eliminates symmetric-key forgery on verifier hosts, an attacker who gains root access on the *broker host itself* and reads `.sentinel/audit.ed25519.pem` could sign forged logs unless keys live in an external HSM/KMS and `.head` digests are periodically anchored to an external WORM ledger.
 2. **Purely Paraphrased / Semantic Indirect Injections Without Lexical Cues:** An unseen indirect injection phrased entirely as polite business prose without imperative/override cues could evade lexical heuristics; Vajra mitigates this via session tainting, destination allowlists, and `STEP_UP` escalation, and can layer a quantized INT8 ONNX classifier (`Prompt-Guard-86M`) offline inside `Dockerfile.broker`.
 3. **Low-Volume / Steganographic Multi-Turn Exfiltration:** Splitting a secret across many 2–3 character chunks in innocuous `reply_ticket` or `web_fetch` calls could evade single-call DLP scanners.
    - *Mitigation:* Track cumulative per-session egress entropy and sensitive-token budgets across turns.

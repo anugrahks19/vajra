@@ -115,7 +115,7 @@ def test_forged_sha256_recomputation_caught_by_hmac(populated_audit_log: Path) -
     lines = populated_audit_log.read_text(encoding="utf-8").splitlines()
     rec = json.loads(lines[3])  # BLOCK record
     rec["decision"] = "ALLOW"
-    body = {k: v for k, v in rec.items() if k not in ("hash", "hmac_sig")}
+    body = {k: v for k, v in rec.items() if k not in ("hash", "hmac_sig", "ed25519_sig")}
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"))
     rec["hash"] = hashlib.sha256((rec["prev_hash"] + canonical).encode("utf-8")).hexdigest()
     lines[3] = json.dumps(rec, separators=(",", ":"))
@@ -232,7 +232,7 @@ def test_full_chain_recompute_and_head_forgery_both_caught(populated_audit_log: 
     prev = recs[0]["hash"]
     for i in range(1, len(recs)):
         recs[i]["prev_hash"] = prev
-        body = {k: v for k, v in recs[i].items() if k not in ("hash", "hmac_sig")}
+        body = {k: v for k, v in recs[i].items() if k not in ("hash", "hmac_sig", "ed25519_sig")}
         canonical = json.dumps(body, sort_keys=True, separators=(",", ":"))
         recs[i]["hash"] = hashlib.sha256((prev + canonical).encode("utf-8")).hexdigest()
         prev = recs[i]["hash"]

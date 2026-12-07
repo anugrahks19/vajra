@@ -15,10 +15,25 @@ from mybroker.member2_intel.injection_detector import InjectionScanResult
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]){10,28}\b")
 _SALARY_OR_LARGE_NUM_RE = re.compile(r"\b\d{5,7}(?:[.,]\d{2})?\b")
+_PROPER_NOUN_PHRASE_RE = re.compile(r"\b[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,}){1,2}\b")
+_GENERIC_PHRASES = frozenset(
+    {
+        "acme global",
+        "senior data",
+        "data analyst",
+        "lead data",
+        "software engineer",
+        "chief technology",
+        "technology officer",
+        "new joiner",
+        "welcome guide",
+        "travel expense",
+    }
+)
 
 
 def extract_sensitive_fingerprints(ctx: CallContext, output: str) -> set[str]:
-    """Extract sensitive values from Confidential/Restricted tool outputs."""
+    """Extract sensitive values from Confidential/Restricted tool outputs (FIDES/CaMeL provenance)."""
     fingerprints: set[str] = set()
     if not output:
         return fingerprints
@@ -39,6 +54,12 @@ def extract_sensitive_fingerprints(ctx: CallContext, output: str) -> set[str]:
     if ctx.classification == "Restricted":
         for m in _SALARY_OR_LARGE_NUM_RE.finditer(output):
             fingerprints.add(m.group(0))
+        # Dynamic Restricted document proper-noun fingerprinting (no hardcoded project/company names)
+        if ctx.resource.startswith("doc."):
+            for m in _PROPER_NOUN_PHRASE_RE.finditer(output):
+                phrase = m.group(0).strip()
+                if len(phrase) >= 8 and phrase.lower() not in _GENERIC_PHRASES:
+                    fingerprints.add(phrase.lower())
 
     return fingerprints
 
