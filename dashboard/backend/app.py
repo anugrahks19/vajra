@@ -21,6 +21,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+import httpx
 import yaml
 from sse_starlette.sse import EventSourceResponse
 from starlette.applications import Starlette
@@ -360,18 +361,124 @@ async def api_tamper_demo(request: Request) -> JSONResponse:
     )
 
 
+def _build_live_soc_context(
+    records: list[dict[str, Any]],
+    matched: list[dict[str, Any]],
+) -> str:
+    """Build a compact, grounded live telemetry snapshot for RAG prompting."""
+    log_path = _audit_log_path()
+    ok, verify_msg = verify_log(log_path) if log_path.exists() else (False, "audit.jsonl not found")
+    dec_counts = Counter(str(r.get("decision", "ALLOW")) for r in records)
+    agent_blocks = Counter(str(r.get("agent", "unknown")) for r in records if r.get("decision") == "BLOCK")
+    agent_totals = Counter(str(r.get("agent", "unknown")) for r in records)
+    policy_counts = Counter(pid for r in matched for pid in (r.get("policy_ids") or []))
+    tag_counts = Counter(tag for r in matched for tag in (r.get("mitre_owasp_tags") or []))
+
+    # Trust snapshot from .sentinel/trust_state.json
+    trust_lines: list[str] = []
+    trust_path = _trust_state_path()
+    if trust_path.exists():
+        try:
+            raw_trust = json.loads(trust_path.read_text(encoding="utf-8"))
+            agents_map = raw_trust.get("agents", raw_trust) if isinstance(raw_trust, dict) else {}
+            if isinstance(agents_map, dict):
+                for ag, info in sorted(agents_map.items(), key=lambda kv: float((kv[1] or {}).get("score", 100.0)) if isinstance(kv[1], dict) else 100.0):
+                    if isinstance(info, dict):
+                        trust_lines.append(
+                            f"- {ag}: score={float(info.get('score', 100.0)):.1f}/100, "
+                            f"tier={info.get('tier', 'HIGH')}, blocks={agent_blocks.get(ag, 0)}/{agent_totals.get(ag, 0)}"
+                        )
+        except (OSError, ValueError):
+            pass
+
+    recent_evidence = []
+    for r in reversed(matched[-8:]):
+        recent_evidence.append(
+            f"  - #{r.get('seq')} [{r.get('decision')}] agent={r.get('agent')} tool={r.get('tool')} "
+            f"resource={r.get('resource')} risk={r.get('risk_score')} "
+            f"policies={r.get('policy_ids', [])} reason={str(r.get('reason', ''))[:160]}"
+        )
+
+    lines = [
+        "LIVE VAJRA SOC TELEMETRY (100% real data from audit.jsonl):",
+        f"- Total audit records: {len(records)} (ALLOW={dec_counts.get('ALLOW', 0)}, MONITOR={dec_counts.get('MONITOR', 0)}, STEP_UP={dec_counts.get('STEP_UP', 0)}, BLOCK={dec_counts.get('BLOCK', 0)})",
+        f"- Cryptographic Audit Integrity (SHA-256 + HMAC-SHA256 + Ed25519 + .head): {'INTACT' if ok else 'TAMPERED/MISSING'} ({verify_msg})",
+        f"- Matched records for this query: {len(matched)}",
+        f"- Top triggered policies: {', '.join(f'{k}({v})' for k, v in policy_counts.most_common(6)) or 'none'}",
+        f"- OWASP/MITRE tags: {', '.join(t for t, _ in tag_counts.most_common(6)) or 'none'}",
+        "- Agent Adaptive Trust & Block Counts:",
+        *(trust_lines or [f"  - {ag}: blocks={agent_blocks.get(ag, 0)}/{tot}" for ag, tot in agent_totals.most_common()]),
+        "- Most Relevant Recent Events:",
+        *(recent_evidence or ["  - (no matching events)"]),
+    ]
+    return "\n".join(lines)
+
+
+async def _ask_local_ollama_assistant(
+    question: str,
+    history: list[dict[str, str]],
+    soc_context: str,
+) -> tuple[str | None, str]:
+    """Query local Ollama (Gemma 4) for dynamic conversational SOC answers grounded in live logs."""
+    if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("VAJRA_DISABLE_LLM_ASSISTANT") == "1":
+        return None, "forensic-engine"
+
+    ollama_base = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+    if not ollama_base.startswith("http"):
+        ollama_base = f"http://{ollama_base}"
+    model = os.environ.get("VAJRA_ASSISTANT_MODEL", "gemma4:e4b-it-q4_K_M")
+
+    system_prompt = (
+        "You are VAJRA Security Assistant, an expert Zero-Trust AI SOC analyst copilot embedded in the VAJRA dashboard. "
+        "Answer the analyst's question naturally, concisely (3-6 sentences or crisp bullet points), and conversationally like a senior security engineer. "
+        "CRITICAL: Base every number, agent name, sequence ID (#seq), trust score, policy ID, and audit status STRICTLY on the live telemetry below. "
+        "Never invent events or fake data. If the user asks a general security or policy question, connect it directly to the live telemetry.\n\n"
+        f"{soc_context}"
+    )
+
+    messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+    for turn in history[-6:]:
+        role = turn.get("role")
+        content = str(turn.get("content", "")).strip()
+        if role in ("user", "assistant") and content:
+            messages.append({"role": role, "content": content[:800]})
+    messages.append({"role": "user", "content": question})
+
+    payload = {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+        "think": False,
+        "options": {"temperature": 0.35, "num_predict": 280},
+    }
+
+    try:
+        timeout = httpx.Timeout(connect=1.5, read=45.0, write=5.0, pool=2.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(f"{ollama_base}/api/chat", json=payload)
+            if resp.status_code == 200:
+                data = resp.json()
+                text = str((data.get("message") or {}).get("content", "")).strip()
+                if text:
+                    return text, f"ollama:{model}"
+    except (httpx.HTTPError, OSError, ValueError):
+        return None, "forensic-engine"
+    return None, "forensic-engine"
+
+
 def _investigate_audit_log(question: str, records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Structured natural-language forensic analyzer over `audit.jsonl`."""
+    """Structured + conversational natural-language forensic analyzer over `audit.jsonl`."""
     q = question.lower().strip()
     if not records:
         return {
             "question": question,
-            "summary": "No audit events have been recorded yet. Start the broker and run a suite to populate audit.jsonl.",
+            "summary": "No audit events have been recorded yet. Start the broker and run a suite (e.g., `sentinel check --suite bronze`) to populate audit.jsonl.",
             "matched_count": 0,
             "policy_counts": {},
             "mitre_owasp_tags": [],
             "recommended_actions": [],
             "evidence": [],
+            "mode": "forensic-engine",
         }
 
     matched = list(records)
@@ -385,7 +492,7 @@ def _investigate_audit_log(question: str, records: list[dict[str, Any]]) -> dict
         filters_applied.append(f"agent={','.join(mentioned_agents)}")
 
     # Decision detection
-    if any(w in q for w in ("block", "blocked", "denied", "deny", "stopped")):
+    if any(w in q for w in ("block", "blocked", "denied", "deny", "stopped", "incident", "attack")):
         matched = [r for r in matched if r.get("decision") == "BLOCK"]
         filters_applied.append("decision=BLOCK")
     elif any(w in q for w in ("step-up", "step_up", "step up", "approval", "escalat")):
@@ -428,16 +535,57 @@ def _investigate_audit_log(question: str, records: list[dict[str, Any]]) -> dict
     dec_counter = Counter(str(r.get("decision", "")) for r in matched)
     remediations = list(dict.fromkeys(str(r.get("remediation", "")).strip() for r in matched if r.get("remediation")))
 
-    filter_note = f" (filters: {', '.join(filters_applied)})" if filters_applied else ""
-    if not matched:
-        summary = f"No matching events found across {len(records)} total audit records{filter_note}."
-    else:
-        dec_parts = ", ".join(f"{k}: {v}" for k, v in dec_counter.most_common())
-        top_pol = ", ".join(f"{k} ({v})" for k, v in policy_counter.most_common(4)) or "none"
+    # Conversational intent-aware dynamic summary (grounded 100% in live data)
+    log_path = _audit_log_path()
+    if any(w in q for w in ("audit", "intact", "tamper", "hash", "ed25519", "hmac", "chain", "verify")):
+        ok, verify_msg = verify_log(log_path) if log_path.exists() else (False, "audit.jsonl not found")
+        head_hash = str(records[-1].get("hash", ""))[:16]
         summary = (
-            f"Found {len(matched)} matching event(s) out of {len(records)} total{filter_note}. "
-            f"Decisions: {dec_parts}. Top policies triggered: {top_pol}."
+            f"Audit chain status: {'INTACT' if ok else 'TAMPER DETECTED'} ({verify_msg}). "
+            f"All {len(records)} records are linked via SHA-256 + Keyed HMAC-SHA256 + Ed25519 digital signatures "
+            f"with head anchor `{head_hash}`. Click 'Run verify' on the left to test all 5 tamper modes live."
         )
+    elif any(w in q for w in ("riskiest", "risky", "lowest trust", "trust score", "worst agent")):
+        blocks_by_agent = Counter(str(r.get("agent", "unknown")) for r in records if r.get("decision") == "BLOCK")
+        if blocks_by_agent:
+            top_agent, top_blocks = blocks_by_agent.most_common(1)[0]
+            top_tools = Counter(
+                str(r.get("tool", "")) for r in records if r.get("agent") == top_agent and r.get("decision") == "BLOCK"
+            ).most_common(3)
+            tools_str = ", ".join(f"{t} ({c}x)" for t, c in top_tools)
+            last_trust = next((r.get("trust_score") for r in reversed(records) if r.get("agent") == top_agent and r.get("trust_score") is not None), None)
+            trust_note = f" (current Adaptive Trust: {float(last_trust):.1f}/100)" if last_trust is not None else ""
+            summary = (
+                f"The riskiest agent right now is `{top_agent}`{trust_note} with {top_blocks} blocked call(s). "
+                f"Most frequently blocked tools: {tools_str}. "
+                f"Other agents with blocks: {', '.join(f'{a} ({c})' for a, c in blocks_by_agent.most_common()[1:4]) or 'none'}."
+            )
+            matched = [r for r in records if r.get("agent") == top_agent and r.get("decision") == "BLOCK"]
+        else:
+            summary = f"All {len(records)} recorded calls across every agent are clean — zero blocks recorded so far."
+    elif any(w in q for w in ("hi", "hello", "hey", "help", "what can you")) and not filters_applied:
+        all_dec = Counter(str(r.get("decision", "")) for r in records)
+        summary = (
+            f"Hi! I'm monitoring {len(records)} live VAJRA audit records "
+            f"({all_dec.get('BLOCK', 0)} blocked, {all_dec.get('MONITOR', 0)} monitored, {all_dec.get('ALLOW', 0)} allowed). "
+            f"Ask me anything — for example, why a specific agent or tool was blocked, who the riskiest agent is, "
+            f"which prompt injections were caught, or whether the Ed25519 audit chain is intact."
+        )
+    elif not matched:
+        filter_note = f" (filters: {', '.join(filters_applied)})" if filters_applied else ""
+        summary = f"I checked all {len(records)} live audit records{filter_note}, and found 0 matching events."
+    else:
+        latest = matched[-1]
+        dec_parts = ", ".join(f"{k}: {v}" for k, v in dec_counter.most_common())
+        top_pol = ", ".join(f"{k} ({v})" for k, v in policy_counter.most_common(3)) or "none"
+        summary = (
+            f"Across {len(records)} live records, {len(matched)} match your query ({dec_parts}). "
+            f"Latest example: #{latest.get('seq')} — `{latest.get('agent')}` called `{latest.get('tool')}` on `{latest.get('resource')}` "
+            f"→ {latest.get('decision')} (risk {latest.get('risk_score')}/100): {latest.get('reason')}. "
+            f"Top policies triggered: {top_pol}."
+        )
+        if remediations:
+            summary += f" Recommended action: {remediations[0]}"
 
     evidence = [
         {
@@ -467,6 +615,8 @@ def _investigate_audit_log(question: str, records: list[dict[str, Any]]) -> dict
         "mitre_owasp_tags": [t for t, _ in tag_counter.most_common(10)],
         "recommended_actions": remediations[:5],
         "evidence": evidence,
+        "mode": "forensic-engine",
+        "_matched_records": matched,
     }
 
 
@@ -480,8 +630,21 @@ async def api_investigate(request: Request) -> JSONResponse:
     if not question:
         return JSONResponse({"error": "Please provide a non-empty 'question'."}, status_code=400)
 
+    history = payload.get("history")
+    if not isinstance(history, list):
+        history = []
+
     records = _read_audit_records(_audit_log_path())
     result = _investigate_audit_log(question, records)
+    matched = result.pop("_matched_records", [])
+
+    if records:
+        soc_context = _build_live_soc_context(records, matched)
+        llm_answer, mode = await _ask_local_ollama_assistant(question, history, soc_context)
+        if llm_answer:
+            result["summary"] = llm_answer
+            result["mode"] = mode
+
     return JSONResponse(result)
 
 

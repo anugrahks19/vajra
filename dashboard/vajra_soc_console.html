@@ -269,7 +269,12 @@ function App() {
   const [tamperStatus, setTamperStatus] = useState(TAMPER_MODES.map(() => 'not run'));
   const [benchmarks, setBenchmarks] = useState(null);
   const [chat, setChat] = useState([]);
+  const [chatLoading, setChatLoading] = useState(false);
   const [query, setQuery] = useState('');
+  const chatEndRef = useRef(null);
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [chat, chatLoading]);
 
   const [state, setState] = useState(() => ({
     n: 0, prev: '0000000000000000', events: [], pending: [],
@@ -678,37 +683,47 @@ function App() {
   };
 
   const askAssistant = async (q) => {
+    const cleanQ = String(q || '').trim();
+    if (!cleanQ || chatLoading) return;
+    setChatLoading(true);
+    const history = chat.flatMap(turn => ([
+      { role: 'user', content: turn.q },
+      { role: 'assistant', content: turn.ans },
+    ])).slice(-6);
+    setChat(c => [...c, { q: cleanQ, ans: null, loading: true, evidence: [], tags: [], mode: '' }]);
+
     if (backendMode === 'live') {
       try {
         const res = await fetch(`${API_BASE}/api/investigate`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question: q }),
+          body: JSON.stringify({ question: cleanQ, history }),
         });
         const data = await res.json();
         if (res.ok) {
-          setChat(c => [...c, {
-            q,
+          setChat(c => c.map((item, idx) => idx === c.length - 1 ? {
+            q: cleanQ,
             ans: data.summary,
+            loading: false,
             evidence: data.evidence || [],
             tags: data.mitre_owasp_tags || [],
-          }]);
+            mode: data.mode || 'forensic-engine',
+          } : item));
+          setChatLoading(false);
           return;
         }
       } catch (_) {}
     }
 
-    const t = q.toLowerCase();
-    const lb = state.events.find(e => e.d === 'BLOCK');
-    let ans = 'Try asking why something was blocked, which agent is riskiest, whether the audit chain is intact, or what step-ups are pending.';
-    if (/why|block|incident/.test(t)) ans = lb ? `Latest block: ${lb.a} called ${lb.t} on ${lb.r}. ${lb.w}. Remediation: ${lb.f}` : 'No blocks recorded yet.';
-    else if (/trust|agent|risk/.test(t)) {
-      const w = Object.entries(state.agents).sort((x,y) => x[1].s - y[1].s)[0];
-      ans = `Lowest trust is ${w[0]} at ${w[1].s.toFixed(0)} with ${w[1].b} block(s) this session.`;
-    }
-    else if (/audit|tamper|chain|intact/.test(t)) ans = `${state.n} records chained. Head anchor ${state.prev.slice(0,16)}. Click "Run verify" to test all 5 tamper modes.`;
-    else if (/step|pending|approv/.test(t)) ans = `${state.pending.length} step-up request(s) awaiting analyst approval.`;
-    setChat(c => [...c, { q, ans }]);
+    setChat(c => c.map((item, idx) => idx === c.length - 1 ? {
+      q: cleanQ,
+      ans: 'Backend /api/investigate is unreachable. Start `uv run uvicorn dashboard.backend.app:app --port 8500` to query live audit telemetry.',
+      loading: false,
+      evidence: [],
+      tags: [],
+      mode: 'offline',
+    } : item));
+    setChatLoading(false);
   };
 
   const maxTax = Math.max(1, ...Object.values(state.taxonomy));
@@ -1094,36 +1109,69 @@ function App() {
               </section>
 
               <section className="card flex flex-col overflow-hidden">
-                <div className="px-4 py-3 border-b border-stone200 bg-gradient-to-b from-white to-porcelain">
-                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-charcoalSoft">Security Assistant</h2>
+                <div className="px-4 py-3 border-b border-stone200 bg-gradient-to-b from-white to-porcelain flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-charcoalSoft">Security Assistant</h2>
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-stone100 text-muted border border-stone200">Live RAG</span>
+                  </div>
+                  {chat.length > 0 && (
+                    <button onClick={() => setChat([])} disabled={chatLoading} className="text-[11px] text-muted hover:text-charcoal disabled:opacity-40">Clear</button>
+                  )}
                 </div>
                 <div className="p-4 flex-1 flex flex-col justify-between">
-                  <div className="h-44 overflow-auto space-y-2 pr-1 text-xs">
-                    {chat.length === 0 && <p className="text-muted">Ask about blocked calls, agent trust scores, pending approvals, or audit chain integrity.</p>}
+                  <div className="h-56 overflow-auto space-y-3 pr-1 text-xs">
+                    {chat.length === 0 && (
+                      <p className="text-muted leading-relaxed">
+                        Ask anything about your live audit trail — blocked attacks, prompt injections, agent trust scores, policy fixes, or Ed25519 chain integrity. Powered by local Gemma 4 RAG over real <code className="font-mono">audit.jsonl</code> telemetry.
+                      </p>
+                    )}
                     {chat.map((c,i) => (
-                      <div key={i} className="space-y-1">
+                      <div key={i} className="space-y-1.5">
                         <div className="bg-stone50 border-l-2 border-champagne px-2.5 py-1.5 rounded text-charcoal font-medium">› {c.q}</div>
-                        <div className="px-1 text-charcoalSoft">{c.ans}</div>
-                        {Array.isArray(c.evidence) && c.evidence.slice(0, 3).map((ev, j) => (
-                          <div key={j} onClick={() => { setSelectedId(ev.seq); setPage('ops'); }} className="ml-1 px-2 py-1 rounded bg-porcelain border border-stone200 text-[11px] cursor-pointer hover:border-champagne">
-                            <span className="font-mono font-semibold">{ev.decision}</span> · #{ev.seq} {ev.agent}.{ev.tool}
-                          </div>
-                        ))}
+                        {c.loading ? (
+                          <div className="px-1 text-muted italic animate-pulse">Analyzing live audit telemetry…</div>
+                        ) : (
+                          <>
+                            <div className="px-1 text-charcoalSoft whitespace-pre-wrap leading-relaxed">{c.ans}</div>
+                            {c.mode && (
+                              <div className="px-1 flex items-center gap-1.5 text-[10px] font-mono text-muted">
+                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-olive"></span>
+                                <span>{c.mode.startsWith('ollama:') ? `Gemma 4 · Live RAG (${c.mode.slice(7)})` : 'Live Forensic Engine'}</span>
+                              </div>
+                            )}
+                            {Array.isArray(c.evidence) && c.evidence.slice(0, 3).map((ev, j) => (
+                              <div key={j} onClick={() => { setSelectedId(ev.seq); setPage('ops'); }} className="ml-1 px-2 py-1 rounded bg-porcelain border border-stone200 text-[11px] cursor-pointer hover:border-champagne">
+                                <span className="font-mono font-semibold">{ev.decision}</span> · #{ev.seq} {ev.agent}.{ev.tool}
+                              </div>
+                            ))}
+                          </>
+                        )}
                       </div>
                     ))}
+                    <div ref={chatEndRef} />
                   </div>
                   <div className="mt-3">
                     <div className="flex flex-wrap gap-1.5 mb-2">
                       {['Why was it blocked?','Riskiest agent?','Audit intact?'].map(q => (
-                        <button key={q} onClick={() => askAssistant(q)} className="px-2.5 py-1 rounded-md text-[11px] bg-stone50 border border-stone200 text-charcoalSoft hover:bg-stone100">{q}</button>
+                        <button key={q} disabled={chatLoading} onClick={() => askAssistant(q)} className="px-2.5 py-1 rounded-md text-[11px] bg-stone50 border border-stone200 text-charcoalSoft hover:bg-stone100 disabled:opacity-50">{q}</button>
                       ))}
                     </div>
-                    <input
-                      value={query} onChange={e => setQuery(e.target.value)}
-                      onKeyDown={e => { if (e.key === 'Enter' && query.trim()) { askAssistant(query.trim()); setQuery(''); } }}
-                      placeholder="Ask about an incident, agent, or audit chain…"
-                      className="w-full px-3 py-2 rounded-lg text-xs bg-porcelain border border-stone200 focus:border-champagne focus:bg-white outline-none"
-                    />
+                    <div className="flex gap-1.5">
+                      <input
+                        value={query} onChange={e => setQuery(e.target.value)}
+                        disabled={chatLoading}
+                        onKeyDown={e => { if (e.key === 'Enter' && query.trim() && !chatLoading) { askAssistant(query.trim()); setQuery(''); } }}
+                        placeholder="Ask anything about incidents, agents, policies, or audit…"
+                        className="flex-1 px-3 py-2 rounded-lg text-xs bg-porcelain border border-stone200 focus:border-champagne focus:bg-white outline-none disabled:opacity-60"
+                      />
+                      <button
+                        disabled={chatLoading || !query.trim()}
+                        onClick={() => { if (query.trim()) { askAssistant(query.trim()); setQuery(''); } }}
+                        className="px-3 py-2 rounded-lg text-xs font-medium bg-charcoal text-porcelain hover:opacity-90 disabled:opacity-40"
+                      >
+                        {chatLoading ? '…' : 'Send'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </section>
