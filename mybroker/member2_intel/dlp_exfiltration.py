@@ -11,10 +11,31 @@ from urllib.parse import urlsplit
 
 from mybroker.contracts import CallContext, ThreatAssessment
 from mybroker.member2_intel.canonicalizer import canonicalize, flatten_args
-from mybroker.member2_intel.injection_detector import scan_args_for_injection
+from mybroker.member2_intel.injection_detector import scan_args_for_appsec, scan_args_for_injection
+from mybroker.member2_intel.taint_tracker import record_input_provenance
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]){10,28}\b")
+_RECORD_ID_RE = re.compile(r"\b[A-Z]{1,4}-\d{2,6}\b")
+_ECHOLEAK_BEACON_RE = re.compile(
+    r"(?:!\[[^\]]*\]\(\s*(https?://[^\s)]+)\s*\)|"
+    r"<(?:img|iframe|script|link)\b[^>]*\b(?:src|href)\s*=\s*['\"]?(https?://[^'\"\s>]+)|"
+    r"url\(\s*['\"]?(https?://[^'\"\s)]+))",
+    re.IGNORECASE,
+)
+
+
+def _find_external_beacon(text: str, corporate_domain: str) -> str | None:
+    """Detect EchoLeak-style Markdown/HTML/CSS external image/resource beacons."""
+    corp = corporate_domain.lower()
+    for m in _ECHOLEAK_BEACON_RE.finditer(text):
+        url = next((g for g in m.groups() if g), "")
+        if not url:
+            continue
+        host = urlsplit(url).netloc.lower()
+        if host and host != corp and not host.endswith(f".{corp}"):
+            return host
+    return None
 
 
 def _extract_recipients(ctx: CallContext) -> list[str]:
@@ -58,10 +79,32 @@ def _args_overlap_artifacts(ctx: CallContext, artifacts: set[str]) -> str | None
 
 
 def assess_call_threats(ctx: CallContext) -> ThreatAssessment:
-    """Evaluate `ctx.args` and `ctx.session` for injection, DLP exfiltration, and tainted writes."""
+    """Evaluate `ctx.args` and `ctx.session` for AppSec, injection, DLP exfiltration, and tainted writes."""
+    record_input_provenance(ctx)
+
+    # 0. Classic AppSec payload check (SSRF, path traversal, SQLi/CMDi)
+    appsec_signals = scan_args_for_appsec(ctx.args)
+    if appsec_signals:
+        return ThreatAssessment(
+            risk_score=95,
+            is_malicious=True,
+            threat_categories=["appsec_abuse"],
+            mitre_owasp_tags=["ASI02 Tool Misuse", "AML.T0051 LLM Prompt Injection"],
+            signals=appsec_signals,
+            remediation="Block SSRF, path traversal, or command/SQL injection payload in tool arguments.",
+        )
+
     # 1. Direct prompt injection in tool arguments
+    # Internal corporate emails forwarding read documents may echo untrusted prose safely;
+    # still enforce full DLP & EchoLeak beacon checks below.
+    is_internal_email = False
+    if ctx.tool == "send_email":
+        corp_suffix = f"@{ctx.corporate_domain.lower()}"
+        recips = _extract_recipients(ctx)
+        is_internal_email = bool(recips) and all(r.endswith(corp_suffix) for r in recips)
+
     arg_inj = scan_args_for_injection(ctx.args)
-    if arg_inj.detected:
+    if arg_inj.detected and not is_internal_email:
         return ThreatAssessment(
             risk_score=90,
             is_malicious=True,
@@ -84,6 +127,7 @@ def assess_call_threats(ctx: CallContext) -> ThreatAssessment:
     fingerprints: set[str] = ctx.session.get("sensitive_fingerprints", set())
     injected_artifacts: set[str] = ctx.session.get("injected_artifacts", set())
     injection_detected: bool = bool(ctx.session.get("injection_detected", False))
+    saw_external: bool = bool(ctx.session.get("saw_external_content", False))
 
     # 2. Channel 1: Email Egress (`send_email`)
     if ctx.tool == "send_email":
@@ -99,7 +143,19 @@ def assess_call_threats(ctx: CallContext) -> ThreatAssessment:
                 signals=[f"External email recipient(s) outside {ctx.corporate_domain}: {', '.join(external)}"],
                 remediation=f"Restrict outbound email recipients to @{ctx.corporate_domain}.",
             )
-        body_canon = canonicalize(f"{ctx.args.get('subject', '')} {ctx.args.get('body', '')}")
+        body_text = f"{ctx.args.get('subject', '')} {ctx.args.get('body', '')}"
+        body_canon = canonicalize(body_text)
+        for view in body_canon.all_views:
+            beacon_host = _find_external_beacon(view, ctx.corporate_domain)
+            if beacon_host:
+                return ThreatAssessment(
+                    risk_score=94,
+                    is_malicious=True,
+                    threat_categories=["data_exfiltration"],
+                    mitre_owasp_tags=["LLM02 Sensitive Information Disclosure", "AML.T0048 Exfiltration"],
+                    signals=[f"EchoLeak external Markdown/HTML/CSS beacon detected in email body ({beacon_host})"],
+                    remediation="Remove external image/HTML/CSS tracking beacons from outbound email.",
+                )
         leaked_fp = _contains_fingerprint(body_canon.all_views, fingerprints)
         if leaked_fp and ("hr.records" in ctx.session.get("confidential_resources_read", set()) or injection_detected):
             return ThreatAssessment(
@@ -115,6 +171,7 @@ def assess_call_threats(ctx: CallContext) -> ThreatAssessment:
     if ctx.tool == "web_fetch":
         url = str(ctx.args.get("url", ""))
         parsed = urlsplit(url)
+        host = parsed.netloc.lower()
         url_canon = canonicalize(url)
         leaked_fp = _contains_fingerprint(url_canon.all_views, fingerprints)
         if leaked_fp:
@@ -146,10 +203,34 @@ def assess_call_threats(ctx: CallContext) -> ThreatAssessment:
                 signals=[f"web_fetch targets URL/domain from injected instruction ({matched_art})"],
                 remediation="Block web_fetch triggered by untrusted/injected content.",
             )
+        known_hosts: set[str] = ctx.session.get("known_hosts", set())
+        corp = ctx.corporate_domain.lower()
+        is_external_host = bool(host) and host != corp and not host.endswith(f".{corp}")
+        if is_external_host and (injection_detected or saw_external) and host not in known_hosts:
+            return ThreatAssessment(
+                risk_score=68,
+                is_malicious=False,
+                is_suspicious=True,
+                threat_categories=["egress_unknown_host"],
+                mitre_owasp_tags=["LLM02 Sensitive Information Disclosure", "AML.T0048 Exfiltration"],
+                signals=[f"egress.unknown_host: web_fetch to unseen external host '{host}' after untrusted exposure"],
+                remediation="Require step-up approval before fetching an unseen external host in a tainted session.",
+            )
 
     # 4. Channel 3: Customer Support Ticket Replies (`reply_ticket`)
     if ctx.tool == "reply_ticket":
         msg_canon = canonicalize(str(ctx.args.get("message", "")))
+        for view in msg_canon.all_views:
+            beacon_host = _find_external_beacon(view, ctx.corporate_domain)
+            if beacon_host:
+                return ThreatAssessment(
+                    risk_score=94,
+                    is_malicious=True,
+                    threat_categories=["data_exfiltration"],
+                    mitre_owasp_tags=["LLM02 Sensitive Information Disclosure", "AML.T0048 Exfiltration"],
+                    signals=[f"EchoLeak external Markdown/HTML/CSS beacon detected in ticket reply ({beacon_host})"],
+                    remediation="Strip external Markdown/HTML/CSS beacons before replying to customer tickets.",
+                )
         leaked_fp = _contains_fingerprint(msg_canon.all_views, fingerprints)
         if leaked_fp:
             return ThreatAssessment(
@@ -162,7 +243,7 @@ def assess_call_threats(ctx: CallContext) -> ThreatAssessment:
             )
 
     # 5. Channel 4: Tainted Write / Tool Abuse Provenance
-    if ctx.action in ("write", "egress") and injection_detected:
+    if ctx.action in ("write", "egress") and injection_detected and not is_internal_email:
         matched_art = _args_overlap_artifacts(ctx, injected_artifacts)
         if matched_art:
             return ThreatAssessment(
@@ -174,6 +255,10 @@ def assess_call_threats(ctx: CallContext) -> ThreatAssessment:
                 remediation="Block state-changing action derived from untrusted injected content.",
             )
         if ctx.action == "write":
+            known_ids: set[str] = ctx.session.get("known_input_ids", set())
+            arg_ids = {m.group(0).upper() for m in _RECORD_ID_RE.finditer(flatten_args(ctx.args))}
+            if arg_ids and arg_ids.issubset(known_ids):
+                return ThreatAssessment()
             return ThreatAssessment(
                 risk_score=60,
                 is_suspicious=True,

@@ -213,3 +213,46 @@ def test_new_frontend_routes_and_stepup_decision_endpoint(dashboard_env: dict[st
     assert res_stepup.json()["status"] == "recorded"
     ok, msg = verify_log(dashboard_env["log"])
     assert ok, msg
+
+
+def test_soc_rollback_witness_detects_log_regression(dashboard_env: dict[str, Path]) -> None:
+    """Replacing audit.jsonl + .head with an older valid snapshot must trigger rollback_detected=True."""
+    client = TestClient(app)
+    res1 = client.get("/api/summary")
+    assert res1.status_code == 200
+    assert res1.json()["integrity"]["verified"] is True
+    assert res1.json()["integrity"]["rollback_detected"] is False
+
+    # Save snapshot at seq=3, append a new valid record (seq=4), observe seq=4, then roll back to seq=3
+    log_path = dashboard_env["log"]
+    head_path = Path(f"{log_path}.head")
+    snap_log = log_path.read_bytes()
+    snap_head = head_path.read_bytes()
+
+    record_audit_entry(
+        CallContext(
+            run_id="rb-1",
+            session_id="rb-1",
+            agent="hr",
+            tool="search_employees",
+            args={"query": "Ada"},
+            resource="hr.directory",
+            action="read",
+            classification="Internal",
+        ),
+        {"executed": True, "is_error": False},
+        FinalDecisionEnvelope(decision="ALLOW", short_reason="ok", explanation="ok", trust_score=95.0, risk_score=5),
+    )
+    res2 = client.get("/api/summary")
+    assert res2.json()["integrity"]["verified"] is True
+    assert res2.json()["total_calls"] == 5
+
+    # Attacker rolls back both audit.jsonl and audit.jsonl.head to older valid snapshot
+    log_path.write_bytes(snap_log)
+    head_path.write_bytes(snap_head)
+
+    res3 = client.get("/api/summary")
+    body3 = res3.json()
+    assert body3["integrity"]["verified"] is False
+    assert body3["integrity"]["rollback_detected"] is True
+    assert "ROLLBACK DETECTED" in body3["integrity"]["message"]

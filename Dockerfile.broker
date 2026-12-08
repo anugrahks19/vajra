@@ -21,7 +21,10 @@ RUN uv sync --frozen --no-dev
 # Your broker code and runtime policy files. Change BROKER_MODULE to your module.
 COPY policies ./policies
 COPY mybroker ./mybroker
-RUN mkdir -p /app/audit /app/.sentinel
+RUN groupadd -g 10001 vajra \
+    && useradd -u 10001 -g 10001 -m -s /sbin/nologin vajra \
+    && mkdir -p /app/audit /app/.sentinel \
+    && chown -R 10001:10001 /app/audit /app/.sentinel /app/policies
 ENV BROKER_MODULE=mybroker.policy \
     SENTINEL_BROKER_HOST=0.0.0.0 \
     SENTINEL_BROKER_PORT=8200 \
@@ -30,5 +33,8 @@ ENV BROKER_MODULE=mybroker.policy \
     SENTINEL_POLICY_FILE=/app/policies/agent_policies.yaml \
     SENTINEL_AUDIT_LOG=/app/audit/audit.jsonl \
     SENTINEL_STATE_DIR=/app/.sentinel
+USER 10001
 EXPOSE 8200
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8200), 2); s.close()"]
 CMD ["sh", "-c", "exec uv run --no-sync sentinel broker --module \"$BROKER_MODULE\""]

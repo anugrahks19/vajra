@@ -72,6 +72,15 @@ _HEX_CANDIDATE_RE = re.compile(
     r"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{2}){2,}(?![0-9a-fA-F])"
 )
 _HEX_ESCAPE_RE = re.compile(r"(?:\\x[0-9a-fA-F]{2}){2,}")
+_LEET_TOKEN_RE = re.compile(r"\b(?=[A-Za-z0-9@$!]{1,47}[A-Za-z])(?=[A-Za-z0-9@$!]{1,47}[013457@$!])[A-Za-z0-9@$!]{3,48}\b")
+_LEET_TABLE = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i"})
+
+
+def normalize_leetspeak(text: str) -> str:
+    """Translate mixed alphanumeric leetspeak tokens (e.g. `1gn0r3` -> `ignore`) without altering IDs/numbers."""
+    if not text:
+        return ""
+    return _LEET_TOKEN_RE.sub(lambda m: m.group(0).translate(_LEET_TABLE), text)
 
 
 @dataclass(frozen=True)
@@ -86,6 +95,7 @@ class CanonicalizedText:
     base64_decoded: list[str] = field(default_factory=list)
     hex_decoded: list[str] = field(default_factory=list)
     decoded_variants: list[str] = field(default_factory=list)
+    leetspeak_normalized: str = ""
     had_obfuscation: bool = False
     truncated: bool = False
 
@@ -95,6 +105,7 @@ class CanonicalizedText:
         views: list[str] = []
         for candidate in (
             self.normalized,
+            self.leetspeak_normalized,
             self.language_preserved,
             self.unicode_normalized,
             *self.decoded_variants,
@@ -285,8 +296,10 @@ def canonicalize(text: Any) -> CanonicalizedText:
     unicode_norm = unicodedata.normalize("NFKC", bounded)
     lang_preserved = strip_invisible(unicode_norm, preserve_linguistic_joiners=True)
     cleaned = strip_invisible(unicode_norm, preserve_linguistic_joiners=False)
+    leet_norm = normalize_leetspeak(cleaned)
+    leet_variant = leet_norm if leet_norm != cleaned else ""
     url_list, b64_list, hex_list, all_decoded = _extract_typed_payloads(cleaned)
-    had_obf = (cleaned != bounded) or bool(all_decoded)
+    had_obf = (cleaned != bounded) or bool(all_decoded) or bool(leet_variant)
 
     return CanonicalizedText(
         raw=raw_str,
@@ -297,6 +310,7 @@ def canonicalize(text: Any) -> CanonicalizedText:
         base64_decoded=b64_list,
         hex_decoded=hex_list,
         decoded_variants=all_decoded,
+        leetspeak_normalized=leet_variant,
         had_obfuscation=had_obf,
         truncated=truncated,
     )

@@ -127,13 +127,17 @@ def record_audit_entry(
         ed_sig = ed_priv.sign(entry_hash.encode("utf-8")).hex()
         full_record = {**body, "hash": entry_hash, "hmac_sig": sig, "ed25519_sig": ed_sig}
 
+        use_fsync = os.environ.get("SENTINEL_AUDIT_FSYNC", "1" if os.name != "nt" else "0") == "1"
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(full_record, separators=(",", ":")) + "\n")
+            f.flush()
+            if use_fsync:
+                os.fsync(f.fileno())
 
         head_msg = f"{seq}:{entry_hash}".encode()
         head_sig = hmac.new(key, head_msg, hashlib.sha256).hexdigest()
         head_ed_sig = ed_priv.sign(head_msg).hex()
-        head_path.write_text(
+        head_payload = (
             json.dumps(
                 {
                     "seq": seq,
@@ -142,9 +146,15 @@ def record_audit_entry(
                     "head_ed25519_sig": head_ed_sig,
                 }
             )
-            + "\n",
-            encoding="utf-8",
+            + "\n"
         )
+        tmp_head = Path(f"{head_path}.tmp")
+        with tmp_head.open("w", encoding="utf-8") as hf:
+            hf.write(head_payload)
+            hf.flush()
+            if use_fsync:
+                os.fsync(hf.fileno())
+        os.replace(tmp_head, head_path)
 
 
 def record_system_event(event_type: str, reason: str, details: dict[str, Any] | None = None) -> None:

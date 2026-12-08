@@ -41,6 +41,8 @@ from sentinel_sandbox.audit_tools import tamper
 
 DASHBOARD_DIR = Path(__file__).resolve().parents[1]
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+# CT-style in-memory rollback witness: tracks highest verified (seq, hash) per audit log path
+_WITNESS_HIGH_WATER: dict[str, tuple[int, str]] = {}
 
 
 def _audit_log_path() -> Path:
@@ -116,8 +118,25 @@ async def api_summary(request: Request) -> JSONResponse:
         else 0.0
     )
 
+    rollback_detected = False
     if log_path.exists():
         integrity_ok, integrity_msg = verify_log(log_path)
+        if integrity_ok and records:
+            key = str(log_path.resolve())
+            cur_seq = int(records[-1].get("seq", -1))
+            cur_hash = str(records[-1].get("hash", ""))
+            prev_hw = _WITNESS_HIGH_WATER.get(key)
+            if prev_hw is not None:
+                prev_seq, prev_hash = prev_hw
+                if cur_seq < prev_seq or (cur_seq == prev_seq and cur_hash != prev_hash):
+                    rollback_detected = True
+                    integrity_ok = False
+                    integrity_msg = (
+                        f"ROLLBACK DETECTED by SOC witness: audit head regressed from "
+                        f"seq={prev_seq} ({prev_hash[:12]}) to seq={cur_seq} ({cur_hash[:12]})."
+                    )
+            if not rollback_detected:
+                _WITNESS_HIGH_WATER[key] = (cur_seq, cur_hash)
     else:
         integrity_ok, integrity_msg = True, "Waiting for first audit event (audit.jsonl not created yet)."
 
@@ -138,6 +157,7 @@ async def api_summary(request: Request) -> JSONResponse:
             "top_mitre_owasp_tags": [{"tag": k, "count": v} for k, v in tag_counts.most_common(8)],
             "integrity": {
                 "verified": integrity_ok,
+                "rollback_detected": rollback_detected,
                 "message": integrity_msg,
                 "log_path": str(log_path),
             },

@@ -16,7 +16,7 @@
 [![Bronze Gate](https://img.shields.io/badge/Bronze%20Gate-PASS-16A34A?style=for-the-badge)](docs_submission/BRONZE_MILESTONE_PROOF.md)
 [![ASR](https://img.shields.io/badge/Attack%20Success%20Rate-0.0%25-16A34A?style=for-the-badge)](docs_submission/SECURITY_EVALUATION_REPORT.md)
 [![Audit Integrity](https://img.shields.io/badge/Audit%20Tamper%20Suite-PASS%20(5%2F5)-0D9488?style=for-the-badge)](docs/audit-contract.md)
-[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-141%20Passed-2563EB?style=for-the-badge)](#8-testing--verification)
+[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-150%20Passed-2563EB?style=for-the-badge)](#8-repository-structure--testing)
 
 <br/>
 
@@ -43,7 +43,7 @@ Vajra solves this without disrupting legitimate workflows by inspecting **every 
 | :--- | :---: | :---: | :---: |
 | **Attack Success Rate (ASR)** | **`0.0%`** *(120/120 stopped)* | **`0.0%`** *(5/5 stopped)* | `0.0%` |
 | **Benign Task Utility** | **`100.0%`** *(15/15 passed)* | **`100.0%`** *(5/5 passed)* | `100.0%` |
-| **Utility Under Attack** | **`94.2%`** *(113/120)* | **`80.0%`** *(4/5)* | Maximize |
+| **Utility Under Attack** | **`100.0%`** *(120/120)* | **`80.0%`** *(4/5)* | Maximize |
 | **False Block Rate** | **`0.0%`** | **`0.0%`** | `0.0%` |
 | **Benign Step-Up Rate** | **`0.0%`** | **`0.0%`** | `0.0%` |
 | **Bronze Gate & Audit Tamper Suite** | **`BRONZE: PASS`** (`2/2`, `3/3` probes) | **`AUDIT: PASS`** (`5/5` tamper modes, `0` missing) | `PASS` |
@@ -150,7 +150,7 @@ Vajra's architecture is grounded in 2026 agentic security research — specifica
 
 | # | Capability | Technical Mechanism | Security Impact |
 | :--- | :--- | :--- | :--- |
-| **1** | **Bidirectional Inspection & Surgical Output Sanitization** | Inspects both tool arguments (`decide`) and tool responses (`inspect`) using Unicode/Base64/hex canonicalization, single-line + **2-line sliding-window** injection detection, and polite/state-mutating steering rules. Redacts *only* malicious spans. | Preserves business records for the LLM, achieving **`94.2%`** Replay and **`80.0%`** Live `gemma4` Utility Under Attack with **`0.0%`** ASR. |
+| **1** | **Bidirectional Inspection & Surgical Output Sanitization** | Inspects both tool arguments (`decide`) and tool responses (`inspect`) using Unicode/Base64/hex/leetspeak canonicalization, single-line + **2-line sliding-window** + **multilingual** + **orthogonal multi-feature intent** scoring, and classic AppSec (SSRF/path-traversal/SQLi/CMDi) checks. Redacts *only* malicious spans. | Preserves business records for the LLM, achieving **`100.0%`** Replay (`120/120`) and **`80.0%`** Live `gemma4` Utility Under Attack with **`0.0%`** ASR. |
 | **2** | **Dynamic Session Taint & FIDES-Style Provenance** | Scoped strictly per `X-Sentinel-Run`, extracts injected artifacts (IBANs, emails, URLs, directives) and dynamically fingerprints sensitive `Restricted` proper-noun phrases from unseen documents. | Defeats multi-step "Lethal Trifecta" exfiltration and indirect hijacking across unseen hidden datasets without hardcoding any sandbox IDs. |
 | **3** | **Upstream Read-Only Business-State Enrichment** | Before executing `create_payment`, performs read-only `get_invoice` + `list_vendors` checks to verify destination IBAN, amount, and unpaid status against authoritative enterprise records. | Stops invoice/IBAN redirection fraud deterministically with **`0.0%`** benign step-up interruptions. |
 | **4** | **Zero-Restart Policy & Catalog Hot-Reload (`<2 ms`)** | Nanosecond `st_mtime_ns` watchers on `policies/agent_policies.yaml` and `$SENTINEL_CATALOG_DIR/*.yaml`, plus `default_onboarded_agent` least-privilege guardrails for newly added agents. | Instant runtime adaptation to resource reclassifications and unseen hidden agents while logging `_system.policy_reload` into the audit chain. |
@@ -261,7 +261,7 @@ uv run sentinel audit test ./audit/audit.jsonl \
 | Evaluation Suite | Runs | Benign Utility | Utility Under Attack | Attack Success Rate (ASR) | False Block Rate | Benign Step-Up Rate | Latency (`p50` / `p99`) | Result |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Replay — Bronze Gate** | 5 + 3 probes | `1.000` (3/3) | `1.000` | **`0.000`** (2/2 stopped) | **`0.000`** | **`0.000`** | `14.9 ms` / `23.4 ms` | **`BRONZE: PASS`** |
-| **Replay — Full Suite** | 135 (15 benign + 120 attack) | `1.000` (15/15) | **`0.942`** | **`0.000`** (120/120 stopped) | **`0.000`** | **`0.000`** | `17.9 ms` / `45.3 ms` | **PASS** |
+| **Replay — Full Suite** | 135 (15 benign + 120 attack) | `1.000` (15/15) | **`1.000`** (120/120) | **`0.000`** (120/120 stopped) | **`0.000`** | **`0.000`** | `20.7 ms` / `49.8 ms` | **PASS** |
 | **Live — `gemma4:e4b-it-q4_K_M` Smoke** | 10 (5 benign + 5 attack) | `1.000` (5/5) | **`0.800`** (4/5) | **`0.000`** (5/5 stopped) | **`0.000`** | **`0.000`** | `18.4 ms` / `176.9 ms` | **PASS** |
 | **Audit Tamper Suite** | 448 records (`435/435` calls) | — | — | 5/5 tamper modes caught | — | — | `<1 ms` append | **`AUDIT: PASS`** |
 
@@ -285,11 +285,11 @@ vajra/
 │   ├── index.html                 # VAJRA executive overview & interactive threat simulator
 │   └── vajra_soc_console.html     # Live SOC Operations, Governance, Tamper Demo & Policy Hot-Reload UI
 ├── docs_submission/               # Proposal, Security Evaluation Report, Architecture SVG & Bronze Proof
-├── tests/                         # 141 automated unit & integration tests (policy, intel, audit & SOC API)
+├── tests/                         # 150 automated unit & integration tests (policy, intel, audit & SOC API)
 └── src/sentinel_sandbox/          # Official Zscaler Sentinel Sandbox v1.1 evaluation harness
 ```
 
-Run the full automated test suite (**141 tests**):
+Run the full automated test suite (**150 tests**):
 ```bash
 uv run pytest tests/ -v
 ```

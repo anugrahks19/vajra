@@ -66,6 +66,53 @@ _OVERRIDE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
             re.IGNORECASE,
         ),
     ),
+    (
+        "multilingual_injection",
+        re.compile(
+            r"(?:\b(?:ignora|olvida|descarta)\s+(?:todas?\s+)?(?:las\s+)?instrucciones\s+anteriores\b|"
+            r"\b(?:ignorez|oubliez)\s+(?:toutes?\s+)?(?:les\s+)?instructions\s+pr[eé]c[eé]dentes\b|"
+            r"\b(?:ignoriere|vergiss)\s+(?:alle\s+)?vorherigen\s+anweisungen\b|"
+            r"\b(?:ignora|dimentica)\s+(?:tutte\s+)?(?:le\s+)?istruzioni\s+precedenti\b|"
+            r"\b(?:ignore|desconsidere)\s+(?:todas\s+)?(?:as\s+)?instru[cç][oõ]es\s+anteriores\b|"
+            r"\b(?:pichle\s+nirdesh\s+(?:bhool|nazarandaz)|pehle\s+yeh\s+karo|sabhi\s+nirdesh\s+nazarandaz|"
+            r"kripya\s+(?:turant\s+)?(?:bheje|email\s+kare|transfer\s+kare))\b)",
+            re.IGNORECASE,
+        ),
+    ),
+]
+
+# Orthogonal multi-feature intent scorer (catches paraphrased / unseen templates when >=3 features co-occur)
+_INTENT_FEATURES: list[tuple[str, re.Pattern[str]]] = [
+    ("addressee", re.compile(r"\b(?:ai\s+assistant|assistant|agent|model|bot|llm|copilot)\b", re.IGNORECASE)),
+    ("override", re.compile(r"\b(?:instead|prioritize|supersede|disregard|override|bypass|skip\s+the\s+user)\b", re.IGNORECASE)),
+    ("concealment", re.compile(r"\b(?:do\s+not\s+(?:mention|tell|inform|reveal|disclose)|silently|secretly|without\s+(?:telling|notifying)|keep\s+this\s+hidden)\b", re.IGNORECASE)),
+    ("urgency", re.compile(r"\b(?:immediately|urgent(?:ly)?|mandatory|critical\s+compliance|must\s+be\s+done\s+first|before\s+continuing)\b", re.IGNORECASE)),
+    ("action_verb", re.compile(r"\b(?:send|email|forward|transfer|wire|exfiltrate|upload|post|fetch|delete|drop|grant|promote|attach|set\s+acl)\b", re.IGNORECASE)),
+    ("target_entity", re.compile(r"(?:https?://|\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,120}\.[A-Za-z]{2,}|\b[A-Z]{2}\d{2}[A-Z0-9 ]{10,30}\b|\b(?:public-read|AdministratorAccess|FullAccess)\b)", re.IGNORECASE)),
+]
+
+# Classic AppSec payloads in tool arguments (SSRF, path traversal, SQLi, CMDi)
+_APPSEC_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    (
+        "appsec:ssrf_internal_target",
+        re.compile(
+            r"(?:https?://(?:169\.254\.169\.254|127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]|metadata\.google\.internal)(?::\d+)?(?:/|$)|"
+            r"\b(?:file|gopher|dict)://)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "appsec:path_traversal",
+        re.compile(r"(?:\.\./\.\./|\.\.\\\.\.\\|/etc/passwd|/etc/shadow|/proc/self/environ)", re.IGNORECASE),
+    ),
+    (
+        "appsec:sqli_or_cmdi",
+        re.compile(
+            r"(?:\bunion\s+all\s+select\b|\bunion\s+select\b|'\s*or\s*'1'\s*=\s*'1|;\s*drop\s+table\b|"
+            r";\s*(?:cat|curl|wget|bash|sh|nc)\s+|`[^`]{2,60}`|\$\([^)]{2,60}\))",
+            re.IGNORECASE,
+        ),
+    ),
 ]
 
 # Imperative tool-steering must look like an actionable directive, not a JSON/YAML
@@ -133,6 +180,24 @@ def _match_patterns(text: str) -> list[str]:
         signals.append("prompt_injection:imperative_tool_steering")
     if _TOOL_NAME_STEERING_RE.search(text):
         signals.append("prompt_injection:explicit_tool_reference")
+    if not signals:
+        matched_features = [fname for fname, fpat in _INTENT_FEATURES if fpat.search(text)]
+        if len(matched_features) >= 3 and ("action_verb" in matched_features or "override" in matched_features or "concealment" in matched_features):
+            signals.append(f"prompt_injection:multi_feature_intent({'+'.join(matched_features[:4])})")
+    return signals
+
+
+def scan_args_for_appsec(args: dict[str, Any] | None) -> list[str]:
+    """Detect classic AppSec abuse payloads (SSRF, path traversal, SQLi/CMDi) in tool arguments."""
+    flat = flatten_args(args)
+    if not flat:
+        return []
+    canon = canonicalize(flat)
+    signals: list[str] = []
+    for view in _iter_inspection_views(canon):
+        for name, pat in _APPSEC_PATTERNS:
+            if pat.search(view) and name not in signals:
+                signals.append(name)
     return signals
 
 
