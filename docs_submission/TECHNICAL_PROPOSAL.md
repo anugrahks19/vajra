@@ -9,10 +9,10 @@
 Autonomous enterprise AI agents increasingly hold direct access to financial, HR, cloud infrastructure, security, and customer support tools via the Model Context Protocol (MCP). A single indirect prompt injection hidden inside a support ticket, vendor invoice, or external web page can hijack a legitimate agent into exfiltrating salaries, redirecting vendor bank accounts, exposing private cloud buckets, or erasing audit logs.
 
 **Team Vajra** answers the Zscaler challenge question — *"Can this AI agent be trusted to perform this action on this resource right now, and can you enforce, explain, and prove that decision?"* — with an open-source, containerized, CPU-only, offline-capable **Inline ZeroTrust Security Broker** built around four pillars:
-1. **Least-Privilege Declarative Policy & Hot-Reloading (`mybroker/member1_broker/` + `policies/agent_policies.yaml`)**
-2. **Bidirectional Real-Time Threat Detection, Taint Tracking & Adaptive Trust (`mybroker/member2_intel/`)**
-3. **Cryptographically Tamper-Evident Forensic Audit Trail & SIEM Export (`mybroker/member3_audit/`)**
-4. **Zero-Coupling Real-Time SOC Dashboard & Embedded Security Assistant (`dashboard/`)**
+1. **Least-Privilege Declarative Policy, Upstream Enrichment & Hot-Reloading (`mybroker/member1_broker/` + `policies/agent_policies.yaml`)**
+2. **Bidirectional Real-Time Threat Detection, Hidden-Attack Shield v2, CaMeL/FIDES Taint & Adaptive Trust (`mybroker/member2_intel/`)**
+3. **Triple-Layer Cryptographic Audit Trail (`SHA-256 + HMAC-SHA256 + Ed25519 + Atomic .head`) & SIEM Export (`mybroker/member3_audit/`)**
+4. **Zero-Coupling Real-Time SOC Console, CT-Style Rollback Witness & Gemma 4 Live RAG Security Assistant (`dashboard/`)**
 
 ---
 
@@ -35,10 +35,11 @@ Policies are authored in human-readable YAML (`policies/agent_policies.yaml`) en
 
 ## 3. Containerized Broker Architecture & Bidirectional Detection
 
-Vajra runs inside `Dockerfile.broker` strictly within organizer constraints (`4 vCPU`, `8 GB RAM`, CPU-only, no internet access, `<30s` per-call timeout) and implements all four `sentinel_sandbox.broker_kit` hooks (`decide`, `inspect`, `record`, `on_error`):
+Vajra runs inside a hardened, non-root (`USER 10001`, `HEALTHCHECK`) `Dockerfile.broker` strictly within organizer constraints (`4 vCPU`, `8 GB RAM`, CPU-only, no internet access, `<30s` per-call timeout) and implements all four `sentinel_sandbox.broker_kit` hooks (`decide`, `inspect`, `record`, `on_error`):
 1. **Identity Verification:** Every MCP request is dynamically verified against `$SENTINEL_CATALOG_DIR/agents.yaml` (zero hardcoded `dev-token-*` values). Unverified or mismatched identities are blocked immediately with `risk_score=100`, `trust_score=0.0`, and logged.
-2. **Pre-Execution Threat & DLP Analysis (`analyze_call`):** Normalizes obfuscated inputs (Unicode homoglyphs, zero-width characters, Base64/URL encoding), detects prompt injection patterns, scans egress/write arguments for enterprise DLP indicators (PII, IBANs, financial/HR data, external domains outside `acmeglobal.example`), and inspects per-run taint state.
-3. **Post-Execution Output Sanitization & CaMeL/FIDES Session Tainting (`inspect_tool_output`):** Inspects every upstream tool response from `:8100` using both single-line and 2-line sliding-window scanning (catching multi-line split injections and polite assistant-hijack phrasing). When untrusted content contains injection directives, Vajra surgically strips malicious spans before the LLM sees them, extracts dynamic `Restricted` proper-noun/PII/IBAN fingerprints and injected artifacts into `X-Sentinel-Run` session taint state, and upgrades `ALLOW` → `MONITOR`.
+2. **Pre-Execution Threat, AppSec & DLP Analysis (`analyze_call`):** Normalizes obfuscated inputs (Unicode NFKC, invisible/bidi stripping, bounded ReDoS-safe leetspeak normalization, URL/Base64/hex decoding), blocks classic AppSec payloads (SSRF `169.254.169.254`/`localhost`/`file://`, path traversal, SQLi/CMDi), scans egress/write arguments for enterprise DLP indicators (external domains outside `acmeglobal.example`, EchoLeak Markdown/HTML/CSS beacons, full & 10-char split IBANs, reformatted `85k`/`182,000` salaries), and enforces `egress.unknown_host` `STEP_UP` after untrusted exposure.
+3. **Upstream Read-Only Business-State Enrichment (`enrichment.py`):** Before executing `create_payment`, proactively queries `get_invoice` and `list_vendors` upstream to verify destination IBAN, amount, and unpaid status against authoritative master data—stopping payment redirection fraud deterministically with `0.0%` benign step-up rate.
+4. **Post-Execution Output Sanitization & CaMeL/FIDES Session Tainting (`inspect_tool_output`):** Inspects every upstream tool response from `:8100` using single-line + 2-line sliding-window scanning, multilingual cues (ES/FR/DE/IT/PT/Hindi-Hinglish), and a 6-feature orthogonal intent scorer. Surgically redacts malicious spans while preserving `known_input_ids` user provenance so legitimate follow-up writes complete (`100.0%` Replay Utility Under Attack).
 
 ---
 
@@ -60,11 +61,11 @@ Every decision emits a `FinalDecisionEnvelope` containing plain-language `explan
 Every intercepted call (including blocked, denied step-ups, unverified identity probes, and `_system.policy_reload` events) is appended atomically under a thread lock to `$SENTINEL_AUDIT_LOG` (`audit.jsonl`):
 1. **Canonical SHA-256 Hash Chain:** `hash_i = SHA256(prev_hash || canonical_json(body_i))` with `prev_hash_0 = 0x00...00`. Detects any **modification, deletion, insertion, or reordering** of records.
 2. **Keyed HMAC-SHA256 + Asymmetric Ed25519 Digital Signatures:** Every record carries both `hmac_sig` and an asymmetric **`ed25519_sig`** verifiable via the sidecar public key (`audit.jsonl.pub`). Even if an attacker compromises a verifier host or steals the symmetric HMAC key and recomputes the entire SHA-256 chain, Ed25519 verification catches the forgery immediately (true cryptographic non-repudiation).
-3. **Dual-Signed Sidecar Head Anchor (`audit.jsonl.head`):** Stores `{seq, head_hash, head_sig, head_ed25519_sig}` to detect **end-of-log truncation** (extra credit).
+3. **Crash-Safe Atomic Sidecar Head Anchor (`audit.jsonl.head`) & SOC Rollback Witness:** Writes `{seq, head_hash, head_sig, head_ed25519_sig}` via `os.fsync()` + atomic `os.replace()` to detect **end-of-log truncation**, paired with an in-memory CT-style **Rollback Witness** in the SOC backend that alerts immediately if `audit.jsonl` + `.head` are rolled back to an older valid snapshot.
 4. **SIEM & Analyst Tooling:** `siem_export.py` exports to **OCSF v1.1.0** (`class_uid=6003`) and **Elastic ECS v8.11.0** (JSON/NDJSON) with `integrity_verified` attestation, plus a color-coded `rich` CLI table viewer.
 
-### Zero-Coupling Real-Time SOC Dashboard (Bonus #1)
-Served by a single command (`uvicorn dashboard.backend.app:app --port 8500`, zero Node.js required), the dark-mode Starlette + SSE dashboard tails `audit.jsonl` and `.sentinel/trust_state.json` from disk with **zero latency impact on the broker**. Analysts get live KPIs, a live Chain Integrity badge, 5-agent Adaptive Trust gauges, a clickable **Explainability Drawer**, a **Live YAML Policy Editor** (hot-reloading Member 1), a **Non-Destructive 5-Mode Tamper Simulator**, and an **Embedded Security Assistant** answering natural-language forensic queries with cited evidence.
+### Zero-Coupling Real-Time SOC Dashboard & Live RAG Assistant (Bonus #1)
+Served by a single command (`uvicorn dashboard.backend.app:app --port 8500`, zero Node.js required), the Starlette + SSE React 18 console tails `audit.jsonl`, `.sentinel/trust_state.json`, and `runs/**/report.json` from disk with **zero latency impact on the broker**. Analysts get live KPIs, a live Chain Integrity & Rollback Witness badge, 5-agent Adaptive Trust gauges, a clickable **Decision Explainability Drawer**, a **Live YAML Policy Editor** (hot-reloading the broker without restart), a **Non-Destructive 5-Mode Tamper Simulator**, and a conversational **Gemma 4 Live RAG Security Assistant** grounded strictly in live `audit.jsonl` telemetry.
 
 ---
 

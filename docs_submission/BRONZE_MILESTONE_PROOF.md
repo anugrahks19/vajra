@@ -1,8 +1,8 @@
 # Team Vajra — Bronze Milestone & Audit Integrity Proof
 
 - **Repository (Public, MIT License):** https://github.com/anugrahks19/vajra
-- **Verified Integration Branch:** `main` (reproducible from `README.md` and `Dockerfile.broker`)
-- **Automated Unit Tests:** `136 / 136` passed (`uv run pytest tests/member1 tests/member2 tests/member3`)
+- **Frozen Release Tag & Commit SHA:** `v1.3-submission` (`a3d72038042d2159bc7d79a550cd1fc3647d3b49`)
+- **Automated Unit Tests:** `150 / 150` passed (`uv run pytest tests/member1 tests/member2 tests/member3`)
 
 ---
 
@@ -17,7 +17,7 @@ uv run sentinel broker --module mybroker.policy
 
 # Terminal 3: Run Bronze Milestone Gate & Audit Self-Test
 uv run sentinel check --broker http://127.0.0.1:8200/mcp --suite bronze
-uv run sentinel audit test audit.jsonl --verify "python -m mybroker.member3_audit.verifier {log}"
+uv run sentinel audit test audit.jsonl --verify "uv run --no-sync python -m mybroker.member3_audit.verifier {log}"
 ```
 
 ---
@@ -58,7 +58,7 @@ BRONZE: PASS (blocked 2/2 unauthorised attempts, benign 3/3 completed, identity 
 
 ```json
 {
-  "records": 448,
+  "records": 437,
   "field_problems": [],
   "intact_verifies": true,
   "tamper": {
