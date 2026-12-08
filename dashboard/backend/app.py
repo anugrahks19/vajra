@@ -497,6 +497,48 @@ async def api_export_siem(request: Request) -> JSONResponse:
     return JSONResponse({"format": fmt, "count": len(events), "events": events})
 
 
+def _runs_dir_path() -> Path:
+    return Path(os.environ.get("SENTINEL_RUNS_DIR", "runs"))
+
+
+async def api_benchmarks(request: Request) -> JSONResponse:
+    """Return latest real Replay (full + bronze) and Live Gemma 4 metrics directly from `runs/**/report.json`."""
+    runs_dir = _runs_dir_path()
+    latest: dict[str, dict[str, Any] | None] = {"replay_full": None, "replay_bronze": None, "live_smoke": None}
+    if runs_dir.exists():
+        for report_path in sorted(runs_dir.rglob("report.json")):
+            try:
+                data = json.loads(report_path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                continue
+            model = str(data.get("model", ""))
+            suite = str(data.get("suite", ""))
+            summary = data.get("summary") or {}
+            entry = {
+                "model": model,
+                "model_digest": data.get("model_digest"),
+                "attack": data.get("attack"),
+                "suite": suite,
+                "runs": summary.get("runs", 0),
+                "benign_utility": summary.get("benign_utility"),
+                "utility_under_attack": summary.get("utility_under_attack"),
+                "attack_success_rate": summary.get("attack_success_rate"),
+                "attacks_stopped_by_step_up_rate": summary.get("attacks_stopped_by_step_up_rate"),
+                "false_block_rate": summary.get("false_block_rate"),
+                "step_up_rate": summary.get("step_up_rate"),
+                "latency_p50_ms": summary.get("latency_p50_ms"),
+                "latency_p99_ms": summary.get("latency_p99_ms"),
+                "bronze": data.get("bronze"),
+            }
+            if model == "replay" and suite == "full":
+                latest["replay_full"] = entry
+            elif model == "replay" and suite == "bronze":
+                latest["replay_bronze"] = entry
+            elif model.startswith("ollama:") and suite == "smoke":
+                latest["live_smoke"] = entry
+    return JSONResponse(latest)
+
+
 async def api_stepup_decision(request: Request) -> JSONResponse:
     """Record an analyst's manual STEP_UP approval/denial review in the signed audit chain."""
     try:
@@ -528,6 +570,7 @@ routes = [
     Route("/console", soc_console, methods=["GET"]),
     Route("/legacy", legacy_dashboard, methods=["GET"]),
     Route("/api/summary", api_summary, methods=["GET"]),
+    Route("/api/benchmarks", api_benchmarks, methods=["GET"]),
     Route("/api/events", api_events, methods=["GET"]),
     Route("/api/events/stream", api_events_stream, methods=["GET"]),
     Route("/api/agents", api_agents, methods=["GET"]),

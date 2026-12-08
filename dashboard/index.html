@@ -292,13 +292,13 @@ const ARCH_LAYERS = [
     tagline: 'Verifiable cryptographic record of every decision and blocked probe.',
     bullets: [
       'Appends every verdict—including blocked and unauthenticated calls—to an immutable JSONL log.',
-      'Chains every record to its predecessor via SHA-256 and signs with keyed HMAC-SHA256.',
+      'Chains every record to its predecessor via SHA-256 and signs with keyed HMAC-SHA256 + Ed25519.',
       'Anchors the chain tip in a signed .head file to expose deletion, insertion, reordering, or truncation.',
     ],
     code: [
       '# 4. Hash-chained forensic write + head anchor',
       'entry = record_audit_entry(ctx, event_type, envelope)',
-      '# seq · prev_hash → sha256_hash → hmac_sig → audit.jsonl.head',
+      '# seq · prev_hash → sha256_hash → hmac_sig → ed25519_sig → audit.jsonl.head',
       '# Verified offline across 5 tamper modes',
     ],
   },

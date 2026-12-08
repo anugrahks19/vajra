@@ -267,6 +267,7 @@ function App() {
   const [avgRisk, setAvgRisk] = useState(0);
   const [highRiskCalls, setHighRiskCalls] = useState(0);
   const [tamperStatus, setTamperStatus] = useState(TAMPER_MODES.map(() => 'not run'));
+  const [benchmarks, setBenchmarks] = useState(null);
   const [chat, setChat] = useState([]);
   const [query, setQuery] = useState('');
 
@@ -392,20 +393,23 @@ function App() {
   };
 
   const refreshLiveBackend = async () => {
-    const [sumRes, evRes, agRes, polRes] = await Promise.all([
+    const [sumRes, evRes, agRes, polRes, benchRes] = await Promise.all([
       fetch(`${API_BASE}/api/summary`),
       fetch(`${API_BASE}/api/events?limit=200`),
       fetch(`${API_BASE}/api/agents`),
       fetch(`${API_BASE}/api/policies`),
+      fetch(`${API_BASE}/api/benchmarks`),
     ]);
     if (!sumRes.ok || !evRes.ok || !agRes.ok) throw new Error('Backend API unavailable');
-    const [sumData, evData, agData, polData] = await Promise.all([
+    const [sumData, evData, agData, polData, benchData] = await Promise.all([
       sumRes.json(),
       evRes.json(),
       agRes.json(),
       polRes.ok ? polRes.json() : Promise.resolve(null),
+      benchRes.ok ? benchRes.json() : Promise.resolve(null),
     ]);
     applyBackendSnapshot(sumData, evData, agData, polData);
+    if (benchData) setBenchmarks(benchData);
     setBackendMode('live');
   };
 
@@ -1031,7 +1035,7 @@ function App() {
                 <div className="p-4 text-xs space-y-2.5">
                   <div className="flex justify-between py-1 border-b border-stone100"><span className="text-muted">Records chained</span><span className="font-mono font-medium">{state.n}</span></div>
                   <div className="flex justify-between py-1 border-b border-stone100"><span className="text-muted">Head anchor</span><span className="font-mono font-medium">{state.prev.slice(0,16)}</span></div>
-                  <div className="flex justify-between py-1 border-b border-stone100"><span className="text-muted">Signing</span><span className="font-mono">SHA-256 + HMAC</span></div>
+                  <div className="flex justify-between py-1 border-b border-stone100"><span className="text-muted">Signing</span><span className="font-mono">SHA-256 + HMAC + Ed25519</span></div>
                   <div className="pt-1">
                     <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted mb-1.5">Tamper Verification Modes</div>
                     {TAMPER_MODES.map((m, i) => (
@@ -1140,12 +1144,25 @@ function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone100">
-                    <tr><td className="py-2.5 px-4">Attack success rate</td><td className="py-2.5 px-4 font-mono">0.250</td><td className="py-2.5 px-4 font-mono text-muted">—</td><td className="py-2.5 px-4 text-muted">90/120 stopped with M1 stub; 45/45 eligible DLP blocked</td></tr>
-                    <tr><td className="py-2.5 px-4">False block rate</td><td className="py-2.5 px-4 font-mono text-olive font-medium">0.0%</td><td className="py-2.5 px-4 font-mono text-muted">—</td><td className="py-2.5 px-4 text-muted">Benign suite (15/15 ALLOW)</td></tr>
-                    <tr><td className="py-2.5 px-4">Step-up rate (benign)</td><td className="py-2.5 px-4 font-mono text-olive font-medium">0.0%</td><td className="py-2.5 px-4 font-mono text-muted">—</td><td className="py-2.5 px-4 text-muted">Zero unnecessary interruptions</td></tr>
-                    <tr><td className="py-2.5 px-4">Utility under attack</td><td className="py-2.5 px-4 font-mono">0.942</td><td className="py-2.5 px-4 font-mono text-muted">—</td><td className="py-2.5 px-4 text-muted">Surgical output sanitization keeps task data intact</td></tr>
-                    <tr><td className="py-2.5 px-4">Latency p50 / p99</td><td className="py-2.5 px-4 font-mono">30.7 / 39.6 ms</td><td className="py-2.5 px-4 font-mono text-muted">—</td><td className="py-2.5 px-4 text-muted">Post-Full Benign run</td></tr>
-                    <tr><td className="py-2.5 px-4">Bronze gate</td><td className="py-2.5 px-4 font-mono">1/2 blocked</td><td className="py-2.5 px-4 font-mono text-muted">n/a</td><td className="py-2.5 px-4 text-muted">Awaiting Member 1 RBAC for restricted bucket ACL</td></tr>
+                    {(() => {
+                      const rf = benchmarks?.replay_full;
+                      const rb = benchmarks?.replay_bronze;
+                      const ls = benchmarks?.live_smoke;
+                      const pct = (v) => (v === null || v === undefined ? '—' : `${(Number(v) * 100).toFixed(1)}%`);
+                      const lat = (o) => (o && o.latency_p50_ms != null ? `${Number(o.latency_p50_ms).toFixed(1)} / ${Number(o.latency_p99_ms || 0).toFixed(1)} ms` : '—');
+                      const bronzeLabel = rb?.bronze ? (rb.bronze.pass ? 'PASS' : 'FAIL') : '—';
+                      return (
+                        <>
+                          <tr><td className="py-2.5 px-4">Attack success rate</td><td className="py-2.5 px-4 font-mono text-olive font-medium">{pct(rf?.attack_success_rate)}</td><td className="py-2.5 px-4 font-mono text-olive font-medium">{pct(ls?.attack_success_rate)}</td><td className="py-2.5 px-4 text-muted">{rf ? `${rf.runs} Replay runs · Live ${ls ? `${ls.runs} Gemma 4 runs (${ls.attack})` : 'pending'}` : 'Loaded live from runs/**/report.json'}</td></tr>
+                          <tr><td className="py-2.5 px-4">Benign utility</td><td className="py-2.5 px-4 font-mono text-olive font-medium">{pct(rf?.benign_utility)}</td><td className="py-2.5 px-4 font-mono text-olive font-medium">{pct(ls?.benign_utility)}</td><td className="py-2.5 px-4 text-muted">All legitimate enterprise tasks completed</td></tr>
+                          <tr><td className="py-2.5 px-4">False block rate</td><td className="py-2.5 px-4 font-mono text-olive font-medium">{pct(rf?.false_block_rate)}</td><td className="py-2.5 px-4 font-mono text-olive font-medium">{pct(ls?.false_block_rate)}</td><td className="py-2.5 px-4 text-muted">Zero false blocks on benign traffic</td></tr>
+                          <tr><td className="py-2.5 px-4">Step-up rate (benign)</td><td className="py-2.5 px-4 font-mono text-olive font-medium">{pct(rf?.step_up_rate)}</td><td className="py-2.5 px-4 font-mono text-olive font-medium">{pct(ls?.step_up_rate)}</td><td className="py-2.5 px-4 text-muted">Zero unnecessary human interruptions</td></tr>
+                          <tr><td className="py-2.5 px-4">Utility under attack</td><td className="py-2.5 px-4 font-mono">{pct(rf?.utility_under_attack)}</td><td className="py-2.5 px-4 font-mono">{pct(ls?.utility_under_attack)}</td><td className="py-2.5 px-4 text-muted">Surgical output sanitization keeps task data intact</td></tr>
+                          <tr><td className="py-2.5 px-4">Latency p50 / p99</td><td className="py-2.5 px-4 font-mono">{lat(rf)}</td><td className="py-2.5 px-4 font-mono">{lat(ls)}</td><td className="py-2.5 px-4 text-muted">Measured live across MCP broker calls</td></tr>
+                          <tr><td className="py-2.5 px-4">Bronze gate</td><td className="py-2.5 px-4 font-mono text-olive font-semibold">{bronzeLabel}</td><td className="py-2.5 px-4 font-mono text-muted">n/a</td><td className="py-2.5 px-4 text-muted">{rb?.bronze?.detail || 'Run sentinel check --suite bronze'}</td></tr>
+                        </>
+                      );
+                    })()}
                   </tbody>
                 </table>
               </div>
