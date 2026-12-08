@@ -30,7 +30,7 @@
 | **4** | `04_VAJRA_Security_Evaluation_Report.pdf` | Security Evaluation Report (A4, `>=11 pt`, `<=5` pages) | Verified A4, `11 pt`, `<=5` pages |
 | **5** | `05_VAJRA_Supplementary_Materials_Index.pdf` | Master Index consolidating repo, Docker, CLI & bonus links | This document |
 | **6** | `audit_evidence/` (`audit.jsonl`, `.head`, `.pub`) | Verified cryptographic audit trail sample from live `v1.3` run | `AUDIT: PASS` (`5/5` tamper modes) |
-| **7** | *Demonstration Video (5–7 min)* | Uploaded directly in this Google Drive folder alongside these PDFs | Recorded separately by team |
+| **7** | `06_VAJRA_Demonstration_Video.mp4` | Demonstration Video (`6m 50s`, `1920×1080 @ 30fps`, Indian-English voiceover) | Included in Google Drive folder |
 
 ---
 
