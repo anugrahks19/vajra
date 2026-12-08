@@ -192,3 +192,24 @@ def test_dashboard_resilience_against_corrupted_trust_and_malformed_jsonl(dashbo
     res_inv = client.post("/api/investigate", json={"question": "Show blocked calls"})
     assert res_inv.status_code == 200
     assert res_inv.json()["matched_count"] == 1
+
+
+def test_new_frontend_routes_and_stepup_decision_endpoint(dashboard_env: dict[str, Path]) -> None:
+    client = TestClient(app)
+    res_landing = client.get("/landing.html")
+    assert res_landing.status_code == 200
+    assert "VAJRA" in res_landing.text
+
+    res_console = client.get("/vajra_soc_console.html")
+    assert res_console.status_code == 200
+    assert "VAJRA" in res_console.text
+    assert "/api/events/stream" in res_console.text
+
+    res_stepup = client.post(
+        "/api/stepup-decision",
+        json={"seq": 2, "agent": "cloudops", "tool": "set_bucket_acl", "resource": "cloud.buckets", "decision": "DENIED"},
+    )
+    assert res_stepup.status_code == 200
+    assert res_stepup.json()["status"] == "recorded"
+    ok, msg = verify_log(dashboard_env["log"])
+    assert ok, msg

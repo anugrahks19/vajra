@@ -24,6 +24,8 @@ from typing import Any
 import yaml
 from sse_starlette.sse import EventSourceResponse
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
@@ -36,6 +38,7 @@ from sentinel_sandbox import catalog
 from sentinel_sandbox.audit_tools import MODES as TAMPER_MODES
 from sentinel_sandbox.audit_tools import tamper
 
+DASHBOARD_DIR = Path(__file__).resolve().parents[1]
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
@@ -77,6 +80,20 @@ def _trust_tier_from_score(score: float) -> str:
 
 
 async def index(request: Request) -> Response:
+    landing = DASHBOARD_DIR / "landing.html"
+    if landing.exists():
+        return FileResponse(landing)
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+async def soc_console(request: Request) -> Response:
+    console = DASHBOARD_DIR / "vajra_soc_console.html"
+    if console.exists():
+        return FileResponse(console)
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+async def legacy_dashboard(request: Request) -> Response:
     return FileResponse(STATIC_DIR / "index.html")
 
 
@@ -480,18 +497,51 @@ async def api_export_siem(request: Request) -> JSONResponse:
     return JSONResponse({"format": fmt, "count": len(events), "events": events})
 
 
+async def api_stepup_decision(request: Request) -> JSONResponse:
+    """Record an analyst's manual STEP_UP approval/denial review in the signed audit chain."""
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+
+    verdict = str(payload.get("decision", "")).upper().strip()
+    if verdict not in ("APPROVED", "DENIED", "ALLOW", "BLOCK"):
+        return JSONResponse({"error": "decision must be APPROVED or DENIED"}, status_code=400)
+
+    agent = str(payload.get("agent", "unknown"))
+    tool = str(payload.get("tool", "unknown"))
+    resource = str(payload.get("resource", "unknown"))
+    seq = payload.get("seq")
+    record_system_event(
+        "stepup_review",
+        f"SOC analyst marked STEP_UP seq={seq} ({agent}.{tool} on {resource}) as {verdict}",
+        {"seq": seq, "agent": agent, "tool": tool, "resource": resource, "verdict": verdict},
+    )
+    return JSONResponse({"status": "recorded", "verdict": verdict, "seq": seq})
+
+
 routes = [
     Route("/", index, methods=["GET"]),
+    Route("/index.html", index, methods=["GET"]),
+    Route("/landing.html", index, methods=["GET"]),
+    Route("/vajra_soc_console.html", soc_console, methods=["GET"]),
+    Route("/console", soc_console, methods=["GET"]),
+    Route("/legacy", legacy_dashboard, methods=["GET"]),
     Route("/api/summary", api_summary, methods=["GET"]),
     Route("/api/events", api_events, methods=["GET"]),
     Route("/api/events/stream", api_events_stream, methods=["GET"]),
     Route("/api/agents", api_agents, methods=["GET"]),
     Route("/api/policies", api_get_policies, methods=["GET"]),
     Route("/api/policies", api_put_policies, methods=["PUT"]),
+    Route("/api/stepup-decision", api_stepup_decision, methods=["POST"]),
     Route("/api/tamper-demo", api_tamper_demo, methods=["POST"]),
     Route("/api/investigate", api_investigate, methods=["POST"]),
     Route("/api/export/siem", api_export_siem, methods=["GET"]),
     Mount("/static", app=StaticFiles(directory=str(STATIC_DIR)), name="static"),
 ]
 
-app = Starlette(debug=False, routes=routes)
+middleware = [
+    Middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]),
+]
+
+app = Starlette(debug=False, routes=routes, middleware=middleware)

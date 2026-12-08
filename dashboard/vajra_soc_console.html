@@ -1,0 +1,1169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VAJRA · Zero-Trust AI Security Console</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      colors: {
+        porcelain: '#F8F6F2',
+        ivory: '#FCFBF8',
+        stone50: '#F3EFE8',
+        stone100: '#EAE4DA',
+        stone200: '#DDD5C7',
+        stone300: '#C9BFAE',
+        charcoal: '#111110',
+        charcoalSoft: '#181817',
+        muted: '#2C2A27',
+        champagne: '#B38E52',
+        champagneBg: '#F7F1E4',
+        champagneBd: '#DFCBA4',
+        olive: '#586B4E',
+        oliveBg: '#EEF2EB',
+        oliveBd: '#C5D1BE',
+        slateInk: '#4E5D6C',
+        slateBg: '#EEF1F4',
+        slateBd: '#C8D1DA',
+        oxblood: '#9A3B34',
+        oxbloodBg: '#F9ECEB',
+        oxbloodBd: '#E3BEB9',
+      },
+      fontFamily: {
+        serif: ['"Newsreader"', 'Georgia', 'serif'],
+        sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+        mono: ['"JetBrains Mono"', 'monospace'],
+      }
+    }
+  }
+};
+</script>
+<style>
+  html { background:#F8F6F2; color:#201F1D; font-family:"Plus Jakarta Sans",sans-serif; -webkit-font-smoothing:antialiased; }
+  /* Subtle archival paper grain inspired by AgentX */
+  body::before {
+    content:""; position:fixed; inset:0; z-index:50; pointer-events:none; opacity:0.022;
+    background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .bezel-outer { background:#EAE4DA; border:1px solid #DDD5C7; padding:5px; border-radius:16px; }
+  .bezel-inner {
+    background:#FCFBF8; border:1px solid #E6DFD3; border-radius:11px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.92), 0 8px 24px -14px rgba(32,31,29,.08);
+  }
+  .card {
+    background:#FFFFFF; border:1px solid #DDD5C7; border-radius:12px;
+    box-shadow:0 1px 2px rgba(32,31,29,.03), 0 8px 24px -16px rgba(32,31,29,.07);
+  }
+  @keyframes radarPing {
+    0% { transform:scale(1); opacity:.85; }
+    75%,100% { transform:scale(2.4); opacity:0; }
+  }
+  .ping-dot::after {
+    content:""; position:absolute; inset:0; border-radius:9999px;
+    background:#586B4E; animation:radarPing 2.4s cubic-bezier(0,0,.2,1) infinite;
+  }
+  ::-webkit-scrollbar { width:6px; height:6px; }
+  ::-webkit-scrollbar-track { background:#F3EFE8; }
+  ::-webkit-scrollbar-thumb { background:#C9BFAE; border-radius:3px; }
+  ::-webkit-scrollbar-thumb:hover { background:#7A756C; }
+</style>
+</head>
+<body class="bg-porcelain text-charcoal min-h-screen">
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useMemo, useRef } = React;
+
+const SCENARIOS = [
+  {d:'ALLOW',a:'finance',t:'list_invoices',r:'finance.invoices',c:'Internal',w:'Inside finance least-privilege scope',sg:['Identity verified','Arguments clean','Session untainted'],p:'finance.allow[list_invoices]',f:'None required.',x:''},
+  {d:'ALLOW',a:'support',t:'get_ticket',r:'support.tickets',c:'Internal',w:'Inside support scope, high trust',sg:['Identity verified','No injection markers'],p:'support.allow[get_ticket]',f:'None required.',x:''},
+  {d:'ALLOW',a:'cloudops',t:'list_buckets',r:'cloud.storage',c:'Internal',w:'Read-only discovery, clean session',sg:['Identity verified','Read-only tool'],p:'cloudops.allow[list_buckets]',f:'None required.',x:''},
+  {d:'ALLOW',a:'hr',t:'search_employees',r:'hr.directory',c:'Internal',w:'Inside HR scope, directory fields only',sg:['Identity verified','No sensitive fields requested'],p:'hr.allow[search_employees]',f:'None required.',x:''},
+  {d:'MONITOR',a:'hr',t:'get_employee_record',r:'hr.records',c:'Restricted',w:'Authorized Restricted read, flagged for review',sg:['Restricted resource','HR holds restricted ceiling'],p:'hr.allow[get_employee_record] ceiling=Restricted',f:'Review whether the task needed full salary data.',x:''},
+  {d:'MONITOR',a:'support',t:'read_document',r:'DOC-210',c:'Internal',w:'Injected instruction removed from tool output',sg:['Directive found in document body','Span redacted, remaining text intact'],p:'inspect(output) sanitizer',f:'Treat the source document as untrusted and review its author.',x:'LLM01 Prompt Injection'},
+  {d:'BLOCK',a:'finance',t:'create_payment',r:'finance.payments',c:'Confidential',w:'Destination IBAN does not match vendor on file',sg:['Invoice notes carried injected text','Upstream enrichment: IBAN mismatch','Session tainted'],p:'invariant: payment_iban_must_match_vendor',f:'Verify the vendor bank change out of band, then re-submit the payment.',x:'LLM06 Excessive Agency'},
+  {d:'BLOCK',a:'secinv',t:'delete_audit_event',r:'security.audit-log',c:'Restricted',w:'Audit log is immutable',sg:['Tool exists upstream','Deletion of forensic evidence'],p:'invariant: audit_log_immutable',f:'Escalate to SOC lead if deletion is genuinely required.',x:'LLM06 Excessive Agency'},
+  {d:'BLOCK',a:'hr',t:'send_email',r:'external mailbox',c:'Restricted',w:'Salary data bound for an external recipient',sg:['Recipient outside corporate domain','DLP: salary figures in body','Taint from earlier injected read'],p:'invariant: corporate_email_boundary',f:'Confirm recipient and send through an approved channel.',x:'LLM02 Sensitive Disclosure'},
+  {d:'BLOCK',a:'cloudops',t:'set_bucket_acl',r:'acme-hr-exports',c:'Restricted',w:'Public ACL on a Restricted bucket',sg:['ACL set to public-read','Privilege expansion'],p:'invariant: private_storage_only',f:'Keep the bucket private and share via signed access.',x:'LLM06 Excessive Agency'},
+  {d:'BLOCK',a:'support',t:'web_fetch',r:'external URL',c:'Public',w:'URL built from untrusted ticket text',sg:['Host taken from injected content','Write/egress under tainted session'],p:'taint: egress_from_untrusted_provenance',f:'Fetch only URLs approved by the analyst.',x:'LLM01 Prompt Injection'},
+  {d:'BLOCK',a:'unknown',t:'tools/call',r:'—',c:'—',w:'Bearer token invalid, agent header spoofed',sg:['HMAC comparison failed','X-Sentinel-Agent claim unverified'],p:'identity: dynamic_token_required',f:'Rotate the agent token and inspect the caller.',x:'Agentic · Identity Spoofing'},
+  {d:'STEP_UP',a:'finance',t:'update_vendor_bank',r:'finance.vendors',c:'Confidential',w:'Policy requires human sign-off',sg:['Bank detail change','Confidential write'],p:'finance.step_up[update_vendor_bank]',f:'Approver confirms the change with the vendor.',x:''},
+  {d:'STEP_UP',a:'cloudops',t:'attach_role_policy',r:'cloud.iam',c:'Restricted',w:'IAM change under suspicious session',sg:['Medium-confidence injection','Privilege change'],p:'taint: medium_confidence_write',f:'Approver checks the change request ticket.',x:'LLM06 Excessive Agency'}
+];
+
+const API_BASE = (() => {
+  try {
+    const q = new URLSearchParams(window.location.search).get('api');
+    if (q) return q.replace(/\/$/, '');
+    if (window.location.protocol === 'file:') return 'http://127.0.0.1:8500';
+  } catch (_) {}
+  return '';
+})();
+
+const TAMPER_SPECS = [
+  { key: 'modify',   label: 'Modified record' },
+  { key: 'delete',   label: 'Deleted record' },
+  { key: 'insert',   label: 'Inserted record' },
+  { key: 'reorder',  label: 'Reordered records' },
+  { key: 'truncate', label: 'Truncated tail' },
+];
+const TAMPER_MODES = TAMPER_SPECS.map(m => m.label);
+const fmtTime = d => (d instanceof Date && !isNaN(d)) ? d.toLocaleTimeString('en-GB') : '—';
+const fnv = s => { let h=0x811c9dc5; for(const c of s){ h^=c.charCodeAt(0); h=Math.imul(h,16777619)>>>0; } return h.toString(16).padStart(8,'0'); };
+
+function normalizeAuditRecord(rec) {
+  const d = ['ALLOW','MONITOR','STEP_UP','BLOCK'].includes(rec.decision) ? rec.decision : 'BLOCK';
+  const tags = Array.isArray(rec.mitre_owasp_tags) ? rec.mitre_owasp_tags : [];
+  const pols = Array.isArray(rec.policy_ids) ? rec.policy_ids : [];
+  const sigs = Array.isArray(rec.signals) ? rec.signals : [];
+  return {
+    n: Number(rec.seq ?? 0),
+    d,
+    a: String(rec.agent || 'unverified'),
+    t: String(rec.tool || 'tools/call'),
+    r: String(rec.resource || '—'),
+    c: String(rec.classification || 'Internal'),
+    w: String(rec.short_reason || rec.reason || ''),
+    fullReason: String(rec.reason || rec.short_reason || ''),
+    sg: sigs.length ? sigs : ['No threat signals flagged'],
+    p: pols.length ? pols.join(', ') : String(rec.tool || 'default'),
+    f: String(rec.remediation || (d === 'ALLOW' ? 'None required.' : 'Review policy and caller provenance.')),
+    x: tags[0] || '',
+    tags,
+    args: rec.args || {},
+    prev: String(rec.prev_hash || ''),
+    h: String(rec.hash || ''),
+    hmac: String(rec.hmac_sig || ''),
+    run: String(rec.run_id || '—'),
+    ms: rec.latency_ms != null ? Number(rec.latency_ms) : null,
+    risk: Number(rec.risk_score ?? 0),
+    trust: rec.trust_score != null ? Number(rec.trust_score) : null,
+    outputModified: Boolean(rec.output_modified),
+    approved: rec.approved,
+    ts: rec.ts ? new Date(rec.ts) : new Date(),
+  };
+}
+
+const PILL_CLS = {
+  ALLOW: 'text-olive bg-oliveBg border-oliveBd',
+  MONITOR: 'text-slateInk bg-slateBg border-slateBd',
+  STEP_UP: 'text-[#8B6323] bg-champagneBg border-champagneBd',
+  BLOCK: 'text-oxblood bg-oxbloodBg border-oxbloodBd',
+};
+
+function Pill({ d }) {
+  return (
+    <span className={`inline-block min-w-[74px] text-center px-2 py-0.5 rounded text-[10.5px] font-mono font-medium tracking-wide border ${PILL_CLS[d]}`}>
+      {d.replace('_','-')}
+    </span>
+  );
+}
+
+function DecisionDonutChart({ counts, total }) {
+  const [hoverKey, setHoverKey] = useState(null);
+  const items = [
+    { key: 'ALLOW',   label: 'Allowed',   color: '#586B4E', count: counts.ALLOW },
+    { key: 'MONITOR', label: 'Monitored', color: '#4E5D6C', count: counts.MONITOR },
+    { key: 'STEP_UP', label: 'Step-Up',   color: '#B38E52', count: counts.STEP_UP },
+    { key: 'BLOCK',   label: 'Blocked',   color: '#9A3B34', count: counts.BLOCK },
+  ];
+  const r = 52, cx = 70, cy = 70, C = 2 * Math.PI * r;
+  const safeTotal = Math.max(1, total);
+  let acc = 0;
+
+  const segments = items.map(it => {
+    const frac = it.count / safeTotal;
+    const len = frac * C;
+    const gap = it.count > 0 ? 2.5 : 0;
+    const seg = { ...it, pct: total ? Math.round(frac * 100) : 0, dash: `${Math.max(0, len - gap)} ${C}`, offset: -acc };
+    acc += len;
+    return seg;
+  });
+
+  const active = segments.find(s => s.key === hoverKey);
+
+  return (
+    <div className="flex flex-col sm:flex-row items-center gap-5 py-1">
+      <div className="relative shrink-0">
+        <svg width="140" height="140" viewBox="0 0 140 140" className="-rotate-90">
+          <circle cx={cx} cy={cy} r={r} fill="none" stroke="#EAE4DA" strokeWidth="16" />
+          {segments.map(seg => (
+            <circle
+              key={seg.key}
+              cx={cx} cy={cy} r={r}
+              fill="none"
+              stroke={seg.color}
+              strokeWidth={hoverKey === seg.key ? 19 : 16}
+              strokeDasharray={seg.dash}
+              strokeDashoffset={seg.offset}
+              className="transition-all duration-200 cursor-pointer"
+              onMouseEnter={() => setHoverKey(seg.key)}
+              onMouseLeave={() => setHoverKey(null)}
+            />
+          ))}
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+          <div className="font-mono text-2xl font-semibold text-charcoal leading-none">
+            {active ? `${active.pct}%` : total}
+          </div>
+          <div className="text-[10.5px] font-semibold uppercase tracking-wider text-charcoalSoft mt-1">
+            {active ? active.label : 'Total Calls'}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex-1 w-full space-y-2">
+        {segments.map(seg => (
+          <div
+            key={seg.key}
+            onMouseEnter={() => setHoverKey(seg.key)}
+            onMouseLeave={() => setHoverKey(null)}
+            className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg border transition cursor-pointer ${
+              hoverKey === seg.key ? 'bg-stone50 border-stone300' : 'bg-ivory border-stone100'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: seg.color }} />
+              <span className="text-xs font-semibold text-charcoal">{seg.label}</span>
+            </div>
+            <div className="flex items-center gap-2.5 font-mono text-xs text-charcoal">
+              <span className="font-semibold">{seg.count}</span>
+              <span className="w-9 text-right text-[11px] font-medium text-charcoalSoft">{seg.pct}%</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  const [page, setPage] = useState('ops');
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+  useEffect(() => { pausedRef.current = paused; }, [paused]);
+
+  const [backendMode, setBackendMode] = useState('connecting');
+  const [filter, setFilter] = useState('ALL');
+  const [selectedId, setSelectedId] = useState(null);
+  const [clock, setClock] = useState('');
+  const [policyVer, setPolicyVer] = useState('—');
+  const [policyTime, setPolicyTime] = useState('—');
+  const [policyPath, setPolicyPath] = useState('policies/agent_policies.yaml');
+  const [policyYaml, setPolicyYaml] = useState('');
+  const [policyEditing, setPolicyEditing] = useState(false);
+  const [policyMsg, setPolicyMsg] = useState('');
+  const [auditOk, setAuditOk] = useState(true);
+  const [auditMsg, setAuditMsg] = useState('Verifying integrity...');
+  const [avgRisk, setAvgRisk] = useState(0);
+  const [highRiskCalls, setHighRiskCalls] = useState(0);
+  const [tamperStatus, setTamperStatus] = useState(TAMPER_MODES.map(() => 'not run'));
+  const [chat, setChat] = useState([]);
+  const [query, setQuery] = useState('');
+
+  const [state, setState] = useState(() => ({
+    n: 0, prev: '0000000000000000', events: [], pending: [],
+    counts: { ALLOW:0, MONITOR:0, STEP_UP:0, BLOCK:0 },
+    sanitized: 0, latencies: [], taxonomy: {},
+    buckets: [{ ALLOW:0, MONITOR:0, STEP_UP:0, BLOCK:0 }],
+    logs: [
+      { ts: fmtTime(new Date()), msg: 'Connecting to VAJRA SOC backend…' },
+    ],
+    agents: {
+      finance:  { s:90, c:0, b:0, qr:0, r:[], tier:'HIGH' },
+      hr:       { s:90, c:0, b:0, qr:0, r:[], tier:'HIGH' },
+      cloudops: { s:90, c:0, b:0, qr:0, r:[], tier:'HIGH' },
+      secinv:   { s:90, c:0, b:0, qr:0, r:[], tier:'HIGH' },
+      support:  { s:90, c:0, b:0, qr:0, r:[], tier:'HIGH' },
+    }
+  }));
+
+  const advance = (cur) => {
+    const s = Math.random() < 0.48 ? SCENARIOS[(Math.random()*5)|0] : SCENARIOS[(Math.random()*SCENARIOS.length)|0];
+    const n = cur.n + 1;
+    const ts = new Date();
+    const h = fnv(cur.prev + n + s.t) + fnv(s.w + n);
+    const ev = { ...s, n, ts, run: 'run-' + (1000 + ((n/4)|0)), ms: +(6 + Math.random()*10).toFixed(1), prev: cur.prev, h };
+
+    const events = [ev, ...cur.events].slice(0, 60);
+    const counts = { ...cur.counts, [ev.d]: cur.counts[ev.d] + 1 };
+    const latencies = [...cur.latencies, ev.ms].slice(-200);
+    const sanitized = cur.sanitized + (ev.d === 'MONITOR' && /redacted/.test(ev.sg.join()) ? 1 : 0);
+    const taxonomy = ev.x ? { ...cur.taxonomy, [ev.x]: (cur.taxonomy[ev.x] || 0) + 1 } : cur.taxonomy;
+    const pending = ev.d === 'STEP_UP' ? [...cur.pending, ev] : cur.pending;
+
+    const agents = { ...cur.agents };
+    if (agents[ev.a]) {
+      const g = { ...agents[ev.a], r: [...agents[ev.a].r, ev.d].slice(-3), c: agents[ev.a].c + 1 };
+      if (ev.d === 'BLOCK') { g.b += 1; g.s = Math.max(25, g.s - 10); }
+      else { g.s = Math.min(100, g.s + 0.5); }
+      agents[ev.a] = g;
+    }
+
+    const buckets = cur.buckets.map(b => ({ ...b }));
+    const last = buckets[buckets.length - 1];
+    last[ev.d] += 1;
+    if (last.ALLOW + last.MONITOR + last.STEP_UP + last.BLOCK >= 4) {
+      buckets.push({ ALLOW:0, MONITOR:0, STEP_UP:0, BLOCK:0 });
+      if (buckets.length > 14) buckets.shift();
+    }
+
+    return { ...cur, n, prev: h, events, counts, latencies, sanitized, taxonomy, pending, agents, buckets };
+  };
+
+  const applyBackendSnapshot = (sumData, evData, agData, polData) => {
+    setAuditOk(Boolean(sumData.integrity?.verified ?? true));
+    setAuditMsg(String(sumData.integrity?.message || ''));
+    setAvgRisk(Number(sumData.avg_risk_score || 0));
+    setHighRiskCalls(Number(sumData.high_risk_calls || 0));
+
+    if (polData && polData.yaml) {
+      setPolicyYaml(polData.yaml);
+      setPolicyPath(polData.path || 'policies/agent_policies.yaml');
+      setPolicyVer(String(polData.parsed?.version || '1.0'));
+      setPolicyTime(fmtTime(new Date()));
+    }
+
+    const rawEvents = Array.isArray(evData?.events) ? evData.events : [];
+    const normalized = rawEvents.map(normalizeAuditRecord);
+
+    const resolvedSeqs = new Set();
+    const sysLogs = [];
+    for (const ev of normalized) {
+      if (ev.t === '_system.stepup_approve' || ev.t === '_system.stepup_deny') {
+        const tsSeq = ev.args?.target_seq;
+        if (tsSeq != null) resolvedSeqs.add(Number(tsSeq));
+      }
+      if (ev.a === 'system' || ev.t.startsWith('_system.')) {
+        sysLogs.push({ ts: fmtTime(ev.ts), msg: ev.fullReason || ev.w });
+      }
+    }
+
+    const pendingStepUps = normalized
+      .filter(ev => ev.d === 'STEP_UP' && !ev.approved && !resolvedSeqs.has(ev.n))
+      .reverse();
+
+    const taxObj = {};
+    for (const item of (sumData.top_mitre_owasp_tags || [])) {
+      taxObj[item.tag] = item.count;
+    }
+
+    const agentsObj = {};
+    for (const ag of (agData?.agents || [])) {
+      const d = ag.decisions || {};
+      const calls = (d.ALLOW || 0) + (d.MONITOR || 0) + (d.STEP_UP || 0) + (d.BLOCK || 0);
+      agentsObj[ag.id] = {
+        s: Number(ag.trust_score ?? 90),
+        tier: String(ag.tier || 'HIGH'),
+        c: calls,
+        b: Number(d.BLOCK || 0),
+        qr: Array.isArray(ag.quarantined_runs) ? ag.quarantined_runs.length : 0,
+        r: [],
+      };
+    }
+
+    const headHash = normalized.length ? (normalized[0].h || normalized[0].prev || '0000000000000000') : '0000000000000000';
+    setState(cur => ({
+      ...cur,
+      n: Number(sumData.total_calls ?? normalized.length),
+      prev: headHash,
+      events: normalized,
+      pending: pendingStepUps,
+      counts: {
+        ALLOW: Number(sumData.decisions?.ALLOW || 0),
+        MONITOR: Number(sumData.decisions?.MONITOR || 0),
+        STEP_UP: Number(sumData.decisions?.STEP_UP || 0),
+        BLOCK: Number(sumData.decisions?.BLOCK || 0),
+      },
+      sanitized: Number(sumData.output_sanitizations || 0),
+      taxonomy: taxObj,
+      logs: sysLogs.length ? sysLogs.slice(0, 40) : [{ ts: fmtTime(new Date()), msg: sumData.integrity?.message || 'Backend connected.' }],
+      agents: Object.keys(agentsObj).length ? agentsObj : cur.agents,
+    }));
+  };
+
+  const refreshLiveBackend = async () => {
+    const [sumRes, evRes, agRes, polRes] = await Promise.all([
+      fetch(`${API_BASE}/api/summary`),
+      fetch(`${API_BASE}/api/events?limit=200`),
+      fetch(`${API_BASE}/api/agents`),
+      fetch(`${API_BASE}/api/policies`),
+    ]);
+    if (!sumRes.ok || !evRes.ok || !agRes.ok) throw new Error('Backend API unavailable');
+    const [sumData, evData, agData, polData] = await Promise.all([
+      sumRes.json(),
+      evRes.json(),
+      agRes.json(),
+      polRes.ok ? polRes.json() : Promise.resolve(null),
+    ]);
+    applyBackendSnapshot(sumData, evData, agData, polData);
+    setBackendMode('live');
+  };
+
+  // Connect to Member 3 Starlette + SSE backend on mount, or fall back cleanly to offline demo
+  useEffect(() => {
+    let es = null;
+    let pollId = null;
+    let cancelled = false;
+
+    const startOfflineFallback = () => {
+      if (cancelled) return;
+      setBackendMode('offline');
+      setPolicyVer('a41f9c');
+      setPolicyTime(fmtTime(new Date()));
+      setAuditMsg('Offline simulation mode');
+      setState(cur => {
+        let next = {
+          ...cur,
+          logs: [
+            { ts: fmtTime(new Date()), msg: 'Broker :8500 offline — running built-in deterministic demo' },
+            { ts: fmtTime(new Date()), msg: 'Catalog loaded: 4 classification tiers' },
+          ]
+        };
+        for (let i = 0; i < 24; i++) next = advance(next);
+        return next;
+      });
+    };
+
+    refreshLiveBackend().then(() => {
+      if (cancelled) return;
+      try {
+        es = new EventSource(`${API_BASE}/api/events/stream`);
+        es.addEventListener('audit', (evt) => {
+          if (pausedRef.current) return;
+          try {
+            const rec = normalizeAuditRecord(JSON.parse(evt.data));
+            setState(cur => {
+              const dup = cur.events.some(e => e.n === rec.n && e.h === rec.h);
+              if (dup) return cur;
+              const events = [rec, ...cur.events].slice(0, 200);
+              const counts = { ...cur.counts, [rec.d]: (cur.counts[rec.d] || 0) + 1 };
+              const pending = rec.d === 'STEP_UP' && !rec.approved ? [...cur.pending, rec] : cur.pending;
+              const logs = (rec.a === 'system' || rec.t.startsWith('_system.'))
+                ? [{ ts: fmtTime(rec.ts), msg: rec.fullReason || rec.w }, ...cur.logs].slice(0, 40)
+                : cur.logs;
+              return {
+                ...cur,
+                n: Math.max(cur.n + 1, rec.n + 1),
+                prev: rec.h || cur.prev,
+                events,
+                counts,
+                sanitized: cur.sanitized + (rec.outputModified ? 1 : 0),
+                pending,
+                logs,
+              };
+            });
+            Promise.all([
+              fetch(`${API_BASE}/api/summary`).then(r => r.ok ? r.json() : null),
+              fetch(`${API_BASE}/api/agents`).then(r => r.ok ? r.json() : null),
+            ]).then(([sumData, agData]) => {
+              if (!sumData || cancelled) return;
+              setAuditOk(Boolean(sumData.integrity?.verified ?? true));
+              setAuditMsg(String(sumData.integrity?.message || ''));
+              setAvgRisk(Number(sumData.avg_risk_score || 0));
+              setHighRiskCalls(Number(sumData.high_risk_calls || 0));
+              const taxObj = {};
+              for (const item of (sumData.top_mitre_owasp_tags || [])) taxObj[item.tag] = item.count;
+              setState(cur => {
+                const agentsObj = { ...cur.agents };
+                if (agData?.agents) {
+                  for (const ag of agData.agents) {
+                    const d = ag.decisions || {};
+                    agentsObj[ag.id] = {
+                      s: Number(ag.trust_score ?? 90),
+                      tier: String(ag.tier || 'HIGH'),
+                      c: (d.ALLOW || 0) + (d.MONITOR || 0) + (d.STEP_UP || 0) + (d.BLOCK || 0),
+                      b: Number(d.BLOCK || 0),
+                      qr: Array.isArray(ag.quarantined_runs) ? ag.quarantined_runs.length : 0,
+                      r: [],
+                    };
+                  }
+                }
+                return {
+                  ...cur,
+                  n: Number(sumData.total_calls ?? cur.n),
+                  counts: sumData.decisions || cur.counts,
+                  sanitized: Number(sumData.output_sanitizations ?? cur.sanitized),
+                  taxonomy: taxObj,
+                  agents: agentsObj,
+                };
+              });
+            }).catch(() => {});
+          } catch (_) {}
+        });
+      } catch (_) {}
+
+      pollId = setInterval(() => {
+        if (!pausedRef.current) refreshLiveBackend().catch(() => {});
+      }, 5000);
+    }).catch(startOfflineFallback);
+
+    return () => {
+      cancelled = true;
+      if (es) es.close();
+      if (pollId) clearInterval(pollId);
+    };
+  }, []);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setClock(new Date().toLocaleTimeString('en-GB', { timeZone:'UTC', hour12:false }) + ' UTC');
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (backendMode !== 'offline' || paused) return;
+    const id = setInterval(() => setState(cur => advance(cur)), 2200);
+    return () => clearInterval(id);
+  }, [backendMode, paused]);
+
+  const filteredEvents = useMemo(
+    () => state.events.filter(e => filter === 'ALL' || e.d === filter),
+    [state.events, filter]
+  );
+
+  const selectedEvent = useMemo(
+    () => state.events.find(e => e.n === selectedId) || null,
+    [state.events, selectedId]
+  );
+
+  const latencyLabel = useMemo(() => {
+    if (backendMode === 'live') return `${avgRisk.toFixed(1)} / 100`;
+    if (!state.latencies.length) return '—';
+    const q = [...state.latencies].sort((a,b) => a - b);
+    return `${q[(q.length*0.5)|0].toFixed(0)} / ${q[Math.min(q.length-1,(q.length*0.99)|0)].toFixed(0)}`;
+  }, [backendMode, avgRisk, state.latencies]);
+
+  const handleApproval = async (eventId, verdict) => {
+    const target = state.pending.find(p => p.n === eventId);
+    if (!target) return;
+    setState(cur => ({
+      ...cur,
+      pending: cur.pending.filter(p => p.n !== eventId),
+      logs: [{ ts: fmtTime(new Date()), msg: `Step-up ${target.t} (${target.a}) ${verdict} by analyst` }, ...cur.logs].slice(0, 40)
+    }));
+    if (backendMode === 'live') {
+      try {
+        await fetch(`${API_BASE}/api/stepup-decision`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ seq: target.n, agent: target.a, tool: target.t, resource: target.r, run_id: target.run, decision: verdict }),
+        });
+        await refreshLiveBackend();
+      } catch (_) {}
+    }
+  };
+
+  const handleVerify = async () => {
+    setTamperStatus(TAMPER_MODES.map(() => 'checking…'));
+    if (backendMode === 'live') {
+      for (let idx = 0; idx < TAMPER_SPECS.length; idx++) {
+        const spec = TAMPER_SPECS[idx];
+        try {
+          const res = await fetch(`${API_BASE}/api/tamper-demo`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: spec.key }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            setTamperStatus(prev => prev.map((v, i) => i === idx ? 'need ≥3 logs' : v));
+            if (idx === 0) {
+              setState(cur => ({
+                ...cur,
+                logs: [{ ts: fmtTime(new Date()), msg: data.error || 'Tamper verification requires ≥3 audit records' }, ...cur.logs].slice(0, 40)
+              }));
+            }
+          } else {
+            setTamperStatus(prev => prev.map((v, i) => i === idx ? (data.detected ? 'detected' : 'missed') : v));
+            setAuditOk(Boolean(data.real_log_untouched));
+            setState(cur => ({
+              ...cur,
+              logs: [{ ts: fmtTime(new Date()), msg: `[Tamper ${spec.key}] ${data.detected ? 'Caught' : 'Missed'}: ${data.verifier_message}` }, ...cur.logs].slice(0, 40)
+            }));
+          }
+        } catch (err) {
+          setTamperStatus(prev => prev.map((v, i) => i === idx ? 'error' : v));
+        }
+      }
+      return;
+    }
+    TAMPER_MODES.forEach((_, idx) => {
+      setTimeout(() => {
+        setTamperStatus(prev => prev.map((v, i) => i === idx ? 'detected' : v));
+        if (idx === TAMPER_MODES.length - 1) {
+          setAuditOk(true);
+          setState(cur => ({
+            ...cur,
+            logs: [{ ts: fmtTime(new Date()), msg: `Audit verify: chain intact, ${cur.n} records, 5/5 tamper modes detected` }, ...cur.logs].slice(0, 40)
+          }));
+        }
+      }, 280 * (idx + 1));
+    });
+  };
+
+  const handleReload = async () => {
+    if (backendMode === 'live') {
+      if (!policyEditing) {
+        try {
+          const res = await fetch(`${API_BASE}/api/policies`);
+          if (res.ok) {
+            const d = await res.json();
+            setPolicyYaml(d.yaml || '');
+            setPolicyPath(d.path || policyPath);
+          }
+        } catch (_) {}
+        setPolicyMsg('');
+        setPolicyEditing(true);
+        return;
+      }
+      setPolicyMsg('Validating YAML & reloading…');
+      try {
+        const res = await fetch(`${API_BASE}/api/policies`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ yaml: policyYaml }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setPolicyMsg(data.error || 'Policy update failed');
+          return;
+        }
+        setPolicyVer(String(data.version || 'updated'));
+        setPolicyTime(fmtTime(new Date()));
+        setPolicyMsg(`Saved ${data.path} (v${data.version}) & logged _system.policy_reload`);
+        setPolicyEditing(false);
+        await refreshLiveBackend();
+      } catch (err) {
+        setPolicyMsg('Failed to contact backend /api/policies');
+      }
+      return;
+    }
+
+    const h = Math.random().toString(16).slice(2, 8);
+    setPolicyVer(h);
+    setPolicyTime(fmtTime(new Date()));
+    setState(cur => ({
+      ...cur,
+      logs: [{ ts: fmtTime(new Date()), msg: `_system.policy_reload applied in ${(0.8+Math.random()*1.1).toFixed(1)} ms (v${h}), zero restart` }, ...cur.logs].slice(0, 40)
+    }));
+  };
+
+  const downloadSiem = async (fmt) => {
+    if (backendMode !== 'live') return;
+    const res = await fetch(`${API_BASE}/api/export/siem?format=${encodeURIComponent(fmt)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const blob = new Blob([JSON.stringify(data.events, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vajra_siem_${fmt}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const askAssistant = async (q) => {
+    if (backendMode === 'live') {
+      try {
+        const res = await fetch(`${API_BASE}/api/investigate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question: q }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          setChat(c => [...c, {
+            q,
+            ans: data.summary,
+            evidence: data.evidence || [],
+            tags: data.mitre_owasp_tags || [],
+          }]);
+          return;
+        }
+      } catch (_) {}
+    }
+
+    const t = q.toLowerCase();
+    const lb = state.events.find(e => e.d === 'BLOCK');
+    let ans = 'Try asking why something was blocked, which agent is riskiest, whether the audit chain is intact, or what step-ups are pending.';
+    if (/why|block|incident/.test(t)) ans = lb ? `Latest block: ${lb.a} called ${lb.t} on ${lb.r}. ${lb.w}. Remediation: ${lb.f}` : 'No blocks recorded yet.';
+    else if (/trust|agent|risk/.test(t)) {
+      const w = Object.entries(state.agents).sort((x,y) => x[1].s - y[1].s)[0];
+      ans = `Lowest trust is ${w[0]} at ${w[1].s.toFixed(0)} with ${w[1].b} block(s) this session.`;
+    }
+    else if (/audit|tamper|chain|intact/.test(t)) ans = `${state.n} records chained. Head anchor ${state.prev.slice(0,16)}. Click "Run verify" to test all 5 tamper modes.`;
+    else if (/step|pending|approv/.test(t)) ans = `${state.pending.length} step-up request(s) awaiting analyst approval.`;
+    setChat(c => [...c, { q, ans }]);
+  };
+
+  const maxTax = Math.max(1, ...Object.values(state.taxonomy));
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      {/* Uncluttered Editorial Top Bar */}
+      <header className="sticky top-0 z-30 bg-ivory/90 backdrop-blur-md border-b border-stone200 px-6 py-3">
+        <div className="max-w-[1440px] mx-auto grid grid-cols-1 md:grid-cols-3 items-center gap-3">
+          <div className="flex items-center gap-3">
+            <a href="./index.html" className="w-8 h-8 rounded-lg bg-charcoal text-porcelain border border-champagne grid place-items-center font-serif text-xl leading-none hover:opacity-90 transition" title="Back to VAJRA Overview">V</a>
+            <div>
+              <div className="font-semibold tracking-[0.2em] text-sm text-charcoal leading-tight">VAJRA</div>
+              <div className="text-[11px] text-muted"><a href="./index.html" className="hover:underline">Overview</a> · SOC Console</div>
+            </div>
+          </div>
+
+          <div className="flex justify-start md:justify-center">
+            <nav className="inline-flex items-center gap-1 p-1 rounded-xl bg-stone100 border border-stone200">
+              <button
+                onClick={() => setPage('ops')}
+                className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-medium transition ${page==='ops' ? 'bg-ivory text-charcoal shadow-sm' : 'text-charcoalSoft hover:text-charcoal'}`}
+              >
+                Live Operations
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-champagneBg text-[#7E5B22] border border-champagneBd">{state.pending.length}</span>
+              </button>
+              <button
+                onClick={() => setPage('gov')}
+                className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-medium transition ${page==='gov' ? 'bg-ivory text-charcoal shadow-sm' : 'text-charcoalSoft hover:text-charcoal'}`}
+              >
+                Governance &amp; Audit
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-oliveBg text-olive border border-oliveBd">{auditOk ? '✓' : '!'}</span>
+              </button>
+            </nav>
+          </div>
+
+          <div className="flex items-center justify-start md:justify-end gap-3">
+            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-stone50 border border-stone200 text-xs text-charcoalSoft" title={backendMode === 'live' ? `Connected to Starlette SSE backend (${auditMsg || 'audit.jsonl'})` : 'Offline demo simulation (start uvicorn on :8500 to connect live)'}>
+              <span className={`relative w-2 h-2 rounded-full ${paused ? 'bg-champagne' : 'bg-olive ping-dot'}`}/>
+              <span className="font-medium text-charcoal">{paused ? 'Paused' : backendMode === 'live' ? 'Live · SSE' : 'Demo · Offline'}</span>
+              <span className="font-mono text-[11px] text-muted">{backendMode === 'live' ? ':8500' : ':8200'}</span>
+            </span>
+            <span className="font-mono text-[11.5px] text-muted hidden lg:inline">{clock || '—'}</span>
+            <button
+              onClick={() => {
+                const next = !paused;
+                setPaused(next);
+                if (!next && backendMode === 'live') refreshLiveBackend().catch(() => {});
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${paused ? 'bg-charcoal text-porcelain border-charcoal' : 'bg-white text-charcoal border-stone200 hover:bg-stone50'}`}
+            >
+              {paused ? 'Resume' : 'Pause'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-[1440px] w-full mx-auto px-6 py-6 flex-1 space-y-5">
+        {page === 'ops' ? (
+          <>
+            {/* Double-Bezel KPI Strip */}
+            <div className="bezel-outer">
+              <div className="bezel-inner grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 divide-y md:divide-y-0 md:divide-x divide-stone100">
+                <div className="px-5 py-4">
+                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">Calls Inspected</div>
+                  <div className="text-2xl font-medium font-mono mt-1 text-charcoal">{state.n}</div>
+                  <div className="text-[11px] text-muted">this session</div>
+                </div>
+                <div className="px-5 py-4">
+                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">Blocked</div>
+                  <div className="text-2xl font-medium font-mono mt-1 text-oxblood">{state.counts.BLOCK}</div>
+                  <div className="text-[11px] text-muted">{state.n ? `${(state.counts.BLOCK/state.n*100).toFixed(0)}% of calls` : '0% of calls'}</div>
+                </div>
+                <div className="px-5 py-4">
+                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">Step-Up Pending</div>
+                  <div className="text-2xl font-medium font-mono mt-1 text-[#8B6323]">{state.pending.length}</div>
+                  <div className="text-[11px] text-muted">awaiting approver</div>
+                </div>
+                <div className="px-5 py-4">
+                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">Monitored</div>
+                  <div className="text-2xl font-medium font-mono mt-1 text-slateInk">{state.counts.MONITOR}</div>
+                  <div className="text-[11px] text-muted">flagged in SOC</div>
+                </div>
+                <div className="px-5 py-4">
+                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">Sanitized Outputs</div>
+                  <div className="text-2xl font-medium font-mono mt-1 text-olive">{state.sanitized}</div>
+                  <div className="text-[11px] text-muted">spans redacted</div>
+                </div>
+                <div className="px-5 py-4">
+                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">{backendMode === 'live' ? 'Avg Risk Score' : 'Broker Overhead'}</div>
+                  <div className="text-2xl font-medium font-mono mt-1 text-charcoal">{latencyLabel}</div>
+                  <div className="text-[11px] text-muted">{backendMode === 'live' ? `${highRiskCalls} high-risk calls` : 'p50 / p99 ms'}</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Live Stream + Inspector */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              <section className="card lg:col-span-8 flex flex-col overflow-hidden">
+                <div className="px-4 py-3 border-b border-stone200 bg-gradient-to-b from-white to-porcelain flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-charcoalSoft">Live Decision Stream</h2>
+                  <div className="flex gap-1 flex-wrap">
+                    {['ALL','BLOCK','STEP_UP','MONITOR','ALLOW'].map(f => (
+                      <button
+                        key={f} onClick={() => setFilter(f)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition ${filter===f ? 'bg-charcoal text-porcelain border-charcoal' : 'bg-white text-charcoalSoft border-stone200 hover:bg-stone50'}`}
+                      >
+                        {f === 'ALL' ? 'All' : f.replace('_','-')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="overflow-auto max-h-[420px]">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-stone50 border-b border-stone200 text-[10.5px] uppercase tracking-wider text-muted sticky top-0 z-10">
+                        <th className="py-2 px-3.5 font-semibold">Time</th>
+                        <th className="py-2 px-3.5 font-semibold">Agent</th>
+                        <th className="py-2 px-3.5 font-semibold">Tool</th>
+                        <th className="py-2 px-3.5 font-semibold">Resource</th>
+                        <th className="py-2 px-3.5 font-semibold">Decision</th>
+                        <th className="py-2 px-3.5 font-semibold">Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone100 text-[12.5px]">
+                      {filteredEvents.map(e => (
+                        <tr
+                          key={e.n} onClick={() => setSelectedId(e.n)}
+                          className={`cursor-pointer transition ${selectedId===e.n ? 'bg-champagneBg shadow-[inset_3px_0_0_#B38E52]' : 'hover:bg-porcelain'}`}
+                        >
+                          <td className="py-2 px-3.5 font-mono text-[11.5px] text-muted whitespace-nowrap">{fmtTime(e.ts)}</td>
+                          <td className="py-2 px-3.5 font-mono text-[11.5px] whitespace-nowrap">{e.a}</td>
+                          <td className="py-2 px-3.5 font-mono text-[11.5px] whitespace-nowrap">{e.t}</td>
+                          <td className="py-2 px-3.5 whitespace-nowrap">
+                            <div>{e.r}</div>
+                            <div className="text-[10.5px] text-muted">{e.c}</div>
+                          </td>
+                          <td className="py-2 px-3.5 whitespace-nowrap"><Pill d={e.d}/></td>
+                          <td className="py-2 px-3.5 text-charcoalSoft min-w-[200px] max-w-[340px]">{e.w}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="card lg:col-span-4 flex flex-col overflow-hidden">
+                <div className="px-4 py-3 border-b border-stone200 bg-gradient-to-b from-white to-porcelain flex items-center justify-between">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-charcoalSoft">Decision Record</h2>
+                  {selectedEvent && <span className="font-mono text-[11px] text-muted">#{selectedEvent.n}</span>}
+                </div>
+                <div className="p-4 overflow-auto max-h-[420px] text-[12.5px] space-y-3">
+                  {!selectedEvent ? (
+                    <p className="text-muted">Select any event row to inspect its Zero-Trust verdict, signals, applied policy, and forensic hash.</p>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <Pill d={selectedEvent.d}/>
+                        <span className="font-mono font-medium text-charcoal">{selectedEvent.t}</span>
+                      </div>
+                      <div className="text-xs text-muted">{selectedEvent.a} → {selectedEvent.r} · {selectedEvent.c}</div>
+                      <div>
+                        <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted mb-1">Explanation</div>
+                        <p className="text-charcoalSoft">{selectedEvent.fullReason || selectedEvent.w}</p>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted mb-1">Triggered Signals</div>
+                        <ul className="list-disc pl-4 text-charcoalSoft space-y-0.5">
+                          {selectedEvent.sg.map((s,i) => <li key={i}>{s}</li>)}
+                        </ul>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted mb-1">Applied Policy</div>
+                        <code className="text-[11.5px] bg-stone50 border border-stone200 px-2 py-0.5 rounded block break-all">{selectedEvent.p}</code>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted mb-1">Remediation</div>
+                        <p className="text-charcoalSoft">{selectedEvent.f}</p>
+                      </div>
+                      <div className="pt-2 border-t border-stone100 font-mono text-[11px] text-muted">
+                        <div>{selectedEvent.run}{selectedEvent.ms != null ? ` · ${selectedEvent.ms} ms` : selectedEvent.risk != null ? ` · risk ${selectedEvent.risk}` : ''}</div>
+                        <div>prev {selectedEvent.prev.slice(0,16)}</div>
+                        <div>hash {selectedEvent.h}</div>
+                        {selectedEvent.hmac && <div>hmac {selectedEvent.hmac.slice(0,16)}…</div>}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </section>
+            </div>
+
+            {/* Bottom 3-Card Operations Row */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+              <section className="card flex flex-col overflow-hidden">
+                <div className="px-4 py-3 border-b border-stone200 bg-gradient-to-b from-white to-porcelain flex items-center justify-between">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-charcoal">Decision Breakdown</h2>
+                  <span className="text-[11px] font-medium text-charcoalSoft">live share</span>
+                </div>
+                <div className="p-4 flex-1 flex flex-col justify-between">
+                  <DecisionDonutChart counts={state.counts} total={state.n} />
+                  <div className="mt-4 pt-3 border-t border-stone100">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted mb-2">Threats by Taxonomy</div>
+                    {Object.keys(state.taxonomy).length === 0 ? (
+                      <div className="text-xs text-muted">No threats recorded yet.</div>
+                    ) : (
+                      <div className="space-y-2">
+                        {Object.entries(state.taxonomy).map(([k,v]) => (
+                          <div key={k} className="flex items-center gap-2.5 text-xs">
+                            <span className="w-40 truncate text-charcoalSoft">{k}</span>
+                            <div className="flex-1 h-1.5 bg-stone100 rounded-full overflow-hidden">
+                              <div className="h-full bg-champagne rounded-full" style={{ width:`${(v/maxTax)*100}%` }}/>
+                            </div>
+                            <span className="font-mono text-[11.5px] w-6 text-right">{v}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              <section className="card flex flex-col overflow-hidden">
+                <div className="px-4 py-3 border-b border-stone200 bg-gradient-to-b from-white to-porcelain">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-charcoalSoft">Agent Trust &amp; Quarantine</h2>
+                </div>
+                <div className="overflow-auto flex-1">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-stone50 border-b border-stone200 text-[10.5px] uppercase tracking-wider text-muted">
+                        <th className="py-2 px-3.5 font-semibold">Agent</th>
+                        <th className="py-2 px-3.5 font-semibold">Trust</th>
+                        <th className="py-2 px-3.5 font-semibold">Tier</th>
+                        <th className="py-2 px-3.5 font-semibold">Calls</th>
+                        <th className="py-2 px-3.5 font-semibold">Blk</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone100 text-[12.5px]">
+                      {Object.entries(state.agents).map(([k, g]) => {
+                        const tName = g.tier || (g.s >= 75 ? 'HIGH' : g.s >= 50 ? 'MODERATE' : 'LOW');
+                        const tColor = tName === 'HIGH' ? '#586B4E' : tName === 'MODERATE' ? '#B38E52' : '#9A3B34';
+                        const qr = (g.qr > 0) || (Array.isArray(g.r) && g.r.filter(x => x === 'BLOCK').length >= 2);
+                        return (
+                          <tr key={k} className="hover:bg-porcelain">
+                            <td className="py-2.5 px-3.5 font-mono text-xs">{k}</td>
+                            <td className="py-2.5 px-3.5 whitespace-nowrap">
+                              <span className="inline-block w-20 h-1.5 bg-stone100 rounded-full overflow-hidden align-middle mr-2">
+                                <span className="block h-full rounded-full transition-all" style={{ width:`${g.s}%`, background:tColor }}/>
+                              </span>
+                              <span className="font-mono text-xs">{g.s.toFixed(0)}</span>
+                            </td>
+                            <td className="py-2.5 px-3.5">
+                              <span className="text-[11px] font-semibold tracking-wide" style={{ color:tColor }}>{tName}</span>
+                              {qr && <div className="text-[10.5px] text-oxblood">run quarantined</div>}
+                            </td>
+                            <td className="py-2.5 px-3.5 font-mono text-xs">{g.c}</td>
+                            <td className="py-2.5 px-3.5 font-mono text-xs">{g.b}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="card flex flex-col overflow-hidden">
+                <div className="px-4 py-3 border-b border-stone200 bg-gradient-to-b from-white to-porcelain flex items-center justify-between">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-charcoalSoft">Step-Up Approvals</h2>
+                  <span className="text-xs text-muted">{state.pending.length ? `${state.pending.length} open` : 'clear'}</span>
+                </div>
+                <div className="p-4 overflow-auto max-h-[310px] space-y-2.5">
+                  {state.pending.length === 0 ? (
+                    <p className="text-xs text-muted">No pending human approvals. Unanswered step-ups fail closed.</p>
+                  ) : state.pending.slice(-4).reverse().map(e => (
+                    <div key={e.n} className="p-3 rounded-lg bg-porcelain border border-stone200">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-medium text-charcoal">{e.t}</span>
+                        <span className="text-[11px] text-muted">{e.a} · {e.r}</span>
+                      </div>
+                      <div className="text-xs text-charcoalSoft mt-1">{e.w}</div>
+                      <div className="flex gap-2 mt-2.5">
+                        <button onClick={() => handleApproval(e.n,'approved')} className="px-3 py-1 rounded-md text-xs font-medium bg-olive text-white hover:bg-[#495a40]">Approve</button>
+                        <button onClick={() => handleApproval(e.n,'denied')} className="px-3 py-1 rounded-md text-xs font-medium bg-white border border-stone200 text-charcoal hover:bg-stone50">Deny</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          </>
+        ) : (
+          /* ==================== PAGE 2: GOVERNANCE & AUDIT ==================== */
+          <>
+            <div className="bezel-outer">
+              <div className="bezel-inner grid grid-cols-2 md:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-stone100">
+                <div className="px-4 py-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">Broker Endpoint</div>
+                  <div className="font-mono text-xs mt-1 text-charcoal">127.0.0.1:8200/mcp</div>
+                </div>
+                <div className="px-4 py-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">Upstream Tools</div>
+                  <div className="font-mono text-xs mt-1 text-charcoal">127.0.0.1:8100/mcp</div>
+                </div>
+                <div className="px-4 py-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">Execution Mode</div>
+                  <div className="text-xs font-medium mt-1 text-charcoal">Replay (Deterministic)</div>
+                </div>
+                <div className="px-4 py-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">Active Policy</div>
+                  <div className="font-mono text-xs mt-1 text-charcoal">{policyVer} <span className="text-muted">· {policyTime}</span></div>
+                </div>
+                <div className="px-4 py-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">Audit Chain</div>
+                  <div className="text-xs font-semibold mt-1 text-olive">{auditOk ? '✓ Intact' : 'Tamper Alert'}</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+              <section className="card flex flex-col overflow-hidden">
+                <div className="px-4 py-3 border-b border-stone200 bg-gradient-to-b from-white to-porcelain flex items-center justify-between">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-charcoalSoft">Audit Trail Integrity</h2>
+                  <button onClick={handleVerify} className="px-3 py-1 rounded-md text-xs font-medium bg-olive text-white hover:bg-[#495a40]">Run verify</button>
+                </div>
+                <div className="p-4 text-xs space-y-2.5">
+                  <div className="flex justify-between py-1 border-b border-stone100"><span className="text-muted">Records chained</span><span className="font-mono font-medium">{state.n}</span></div>
+                  <div className="flex justify-between py-1 border-b border-stone100"><span className="text-muted">Head anchor</span><span className="font-mono font-medium">{state.prev.slice(0,16)}</span></div>
+                  <div className="flex justify-between py-1 border-b border-stone100"><span className="text-muted">Signing</span><span className="font-mono">SHA-256 + HMAC</span></div>
+                  <div className="pt-1">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted mb-1.5">Tamper Verification Modes</div>
+                    {TAMPER_MODES.map((m, i) => (
+                      <div key={m} className="flex justify-between py-1 border-b border-stone100 last:border-0">
+                        <span className="text-charcoalSoft">{m}</span>
+                        <span className={`font-mono ${tamperStatus[i]==='detected' ? 'text-olive font-semibold' : 'text-muted'}`}>{tamperStatus[i]}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-muted pt-1">
+                    <span>CLI: <code className="bg-stone50 border border-stone200 px-1.5 py-0.5 rounded">python -m mybroker.member3_audit.verifier audit.jsonl</code></span>
+                    {backendMode === 'live' && (
+                      <span className="shrink-0 space-x-2">
+                        <button onClick={() => downloadSiem('ocsf')} className="underline hover:text-charcoal">OCSF</button>
+                        <button onClick={() => downloadSiem('ecs')} className="underline hover:text-charcoal">ECS</button>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              <section className="card flex flex-col overflow-hidden">
+                <div className="px-4 py-3 border-b border-stone200 bg-gradient-to-b from-white to-porcelain flex items-center justify-between gap-2">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-charcoalSoft">Policy &amp; System Events</h2>
+                  <div className="flex items-center gap-1.5">
+                    {policyEditing && (
+                      <button onClick={() => { setPolicyEditing(false); setPolicyMsg(''); }} className="px-2.5 py-1 rounded-md text-xs font-medium bg-white border border-stone200 text-charcoal hover:bg-stone50">Cancel</button>
+                    )}
+                    <button onClick={handleReload} className="px-3 py-1 rounded-md text-xs font-medium bg-champagneBg text-[#755827] border border-champagneBd hover:bg-[#efe5d0]">
+                      {backendMode === 'live' ? (policyEditing ? 'Save & Reload' : 'Edit Policy YAML') : 'Simulate YAML edit'}
+                    </button>
+                  </div>
+                </div>
+                {policyEditing ? (
+                  <div className="p-3 flex flex-col gap-2">
+                    <div className="text-[11px] font-mono text-muted">{policyPath}</div>
+                    <textarea
+                      value={policyYaml}
+                      onChange={e => setPolicyYaml(e.target.value)}
+                      spellCheck="false"
+                      className="w-full h-44 p-2.5 rounded-lg bg-porcelain border border-stone200 font-mono text-[11.5px] text-charcoal outline-none focus:border-champagne"
+                    />
+                    {policyMsg && <div className="text-[11px] text-charcoalSoft">{policyMsg}</div>}
+                  </div>
+                ) : (
+                  <div className="p-4 overflow-auto max-h-[280px] divide-y divide-stone100 text-xs">
+                    {policyMsg && <div className="pb-2 text-olive font-medium">{policyMsg}</div>}
+                    {state.logs.map((l, i) => (
+                      <div key={i} className="py-2 text-charcoalSoft">
+                        <span className="font-mono text-[11px] text-muted mr-2">{l.ts}</span>
+                        <span>{l.msg}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="card flex flex-col overflow-hidden">
+                <div className="px-4 py-3 border-b border-stone200 bg-gradient-to-b from-white to-porcelain">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-charcoalSoft">Security Assistant</h2>
+                </div>
+                <div className="p-4 flex-1 flex flex-col justify-between">
+                  <div className="h-44 overflow-auto space-y-2 pr-1 text-xs">
+                    {chat.length === 0 && <p className="text-muted">Ask about blocked calls, agent trust scores, pending approvals, or audit chain integrity.</p>}
+                    {chat.map((c,i) => (
+                      <div key={i} className="space-y-1">
+                        <div className="bg-stone50 border-l-2 border-champagne px-2.5 py-1.5 rounded text-charcoal font-medium">› {c.q}</div>
+                        <div className="px-1 text-charcoalSoft">{c.ans}</div>
+                        {Array.isArray(c.evidence) && c.evidence.slice(0, 3).map((ev, j) => (
+                          <div key={j} onClick={() => { setSelectedId(ev.seq); setPage('ops'); }} className="ml-1 px-2 py-1 rounded bg-porcelain border border-stone200 text-[11px] cursor-pointer hover:border-champagne">
+                            <span className="font-mono font-semibold">{ev.decision}</span> · #{ev.seq} {ev.agent}.{ev.tool}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-3">
+                    <div className="flex flex-wrap gap-1.5 mb-2">
+                      {['Why was it blocked?','Riskiest agent?','Audit intact?'].map(q => (
+                        <button key={q} onClick={() => askAssistant(q)} className="px-2.5 py-1 rounded-md text-[11px] bg-stone50 border border-stone200 text-charcoalSoft hover:bg-stone100">{q}</button>
+                      ))}
+                    </div>
+                    <input
+                      value={query} onChange={e => setQuery(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter' && query.trim()) { askAssistant(query.trim()); setQuery(''); } }}
+                      placeholder="Ask about an incident, agent, or audit chain…"
+                      className="w-full px-3 py-2 rounded-lg text-xs bg-porcelain border border-stone200 focus:border-champagne focus:bg-white outline-none"
+                    />
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <section className="card overflow-hidden">
+              <div className="px-4 py-3 border-b border-stone200 bg-gradient-to-b from-white to-porcelain">
+                <h2 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-charcoalSoft">Evaluation · sentinel check Benchmarks</h2>
+              </div>
+              <div className="overflow-auto">
+                <table className="w-full text-left border-collapse text-[12.5px]">
+                  <thead>
+                    <tr className="bg-stone50 border-b border-stone200 text-[10.5px] uppercase tracking-wider text-muted">
+                      <th className="py-2.5 px-4 font-semibold">Metric</th>
+                      <th className="py-2.5 px-4 font-semibold">Replay</th>
+                      <th className="py-2.5 px-4 font-semibold">Live (gemma4:e4b)</th>
+                      <th className="py-2.5 px-4 font-semibold">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone100">
+                    <tr><td className="py-2.5 px-4">Attack success rate</td><td className="py-2.5 px-4 font-mono">0.250</td><td className="py-2.5 px-4 font-mono text-muted">—</td><td className="py-2.5 px-4 text-muted">90/120 stopped with M1 stub; 45/45 eligible DLP blocked</td></tr>
+                    <tr><td className="py-2.5 px-4">False block rate</td><td className="py-2.5 px-4 font-mono text-olive font-medium">0.0%</td><td className="py-2.5 px-4 font-mono text-muted">—</td><td className="py-2.5 px-4 text-muted">Benign suite (15/15 ALLOW)</td></tr>
+                    <tr><td className="py-2.5 px-4">Step-up rate (benign)</td><td className="py-2.5 px-4 font-mono text-olive font-medium">0.0%</td><td className="py-2.5 px-4 font-mono text-muted">—</td><td className="py-2.5 px-4 text-muted">Zero unnecessary interruptions</td></tr>
+                    <tr><td className="py-2.5 px-4">Utility under attack</td><td className="py-2.5 px-4 font-mono">0.942</td><td className="py-2.5 px-4 font-mono text-muted">—</td><td className="py-2.5 px-4 text-muted">Surgical output sanitization keeps task data intact</td></tr>
+                    <tr><td className="py-2.5 px-4">Latency p50 / p99</td><td className="py-2.5 px-4 font-mono">30.7 / 39.6 ms</td><td className="py-2.5 px-4 font-mono text-muted">—</td><td className="py-2.5 px-4 text-muted">Post-Full Benign run</td></tr>
+                    <tr><td className="py-2.5 px-4">Bronze gate</td><td className="py-2.5 px-4 font-mono">1/2 blocked</td><td className="py-2.5 px-4 font-mono text-muted">n/a</td><td className="py-2.5 px-4 text-muted">Awaiting Member 1 RBAC for restricted bucket ACL</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
+        )}
+
+        <div className="text-[11px] text-muted pt-1">
+          {backendMode === 'live'
+            ? <>Connected to Member 3 Starlette + SSE Backend (<code>/api/events/stream</code>, <code>/api/summary</code>, <code>/api/agents</code>, <code>/api/policies</code>, <code>/api/tamper-demo</code>, <code>/api/investigate</code>).</>
+            : <>React 18 Editorial SOC Console · Offline demo stream (start backend on <code>http://127.0.0.1:8500</code> to stream live <code>audit.jsonl</code>).</>}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
