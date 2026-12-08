@@ -1169,12 +1169,6 @@ function App() {
             </section>
           </>
         )}
-
-        <div className="text-[11px] text-muted pt-1">
-          {backendMode === 'live'
-            ? <>Connected to Member 3 Starlette + SSE Backend (<code>/api/events/stream</code>, <code>/api/summary</code>, <code>/api/agents</code>, <code>/api/policies</code>, <code>/api/tamper-demo</code>, <code>/api/investigate</code>).</>
-            : <>React 18 Editorial SOC Console · Offline demo stream (start backend on <code>http://127.0.0.1:8500</code> to stream live <code>audit.jsonl</code>).</>}
-        </div>
       </main>
     </div>
   );
