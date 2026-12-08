@@ -64,7 +64,7 @@ No AI agent can reach any enterprise tool directly. Every `tools/call` request *
 2. **Hot-Reloadable Least-Privilege Policy & Invariant Engine:** Enforces per-agent tool/resource boundaries, classification ceilings, and unbreakable company-wide invariants (immutable audit logs, private-only storage ACLs, no IAM admin escalation, corporate email boundaries).
 3. **Bidirectional Threat, DLP & Taint Provenance Engine:** Scans both outgoing tool arguments (`decide`) and incoming tool outputs (`inspect`), stripping prompt-injection payloads before the LLM sees them while tracking **session taint** across multi-step tool chains.
 4. **Adaptive Trust & Graded Explainable Decision Engine:** Combines policy, threat evidence, upstream business-state enrichment, and dynamic behavioral trust into **4 exact outcomes** (`ALLOW`, `MONITOR`, `STEP_UP`, `BLOCK`), each paired with plain-language analyst explanations and remediation steps.
-5. **Dual-Layer Tamper-Evident Forensic Audit & Live SOC:** Writes append-only `SHA-256 + Keyed HMAC-SHA256 + Signed .head Anchor` JSONL records (`audit.jsonl`) streamed via zero-coupling file tailing to our **Real-Time SOC Dashboard**.
+5. **Triple-Layer Tamper-Evident Forensic Audit & Live SOC:** Writes append-only `SHA-256 + Keyed HMAC-SHA256 + Ed25519 Public-Key Signature + Signed .head Anchor` JSONL records (`audit.jsonl` + `audit.jsonl.pub` + `audit.jsonl.head`) streamed via zero-coupling file tailing to our **Real-Time SOC Dashboard**.
 
 ---
 
@@ -267,35 +267,69 @@ uv run sentinel check --broker http://127.0.0.1:8200/mcp --suite smoke
 uv run sentinel check --broker http://127.0.0.1:8200/mcp --suite full
 ```
 
-### 3. Verify Tamper-Evident Audit Log (`AUDIT: PASS`)
+### 3. Verify Tamper-Evident Audit Log (`AUDIT: PASS` — SHA-256 + HMAC + Ed25519)
 ```bash
-# Direct CLI verification (exits 0 if intact, non-zero with exact line/reason if tampered):
-uv run python -m mybroker.member3_audit.verifier audit.jsonl
+# Direct CLI verification (checks SHA-256 chain, keyed HMAC, Ed25519 signature, and .head anchor):
+uv run --no-sync python -m mybroker.member3_audit.verifier audit.jsonl
 
 # Full official Zscaler tamper suite (modify, delete, insert, reorder, truncate + run coverage):
-# Windows PowerShell:
-uv run sentinel audit test audit.jsonl --verify ".venv/Scripts/python.exe -m mybroker.member3_audit.verifier {log}"
-# Linux / macOS:
-uv run sentinel audit test audit.jsonl --verify ".venv/bin/python -m mybroker.member3_audit.verifier {log}"
+uv run sentinel audit test audit.jsonl \
+  --verify "uv run --no-sync python -m mybroker.member3_audit.verifier {log}" \
+  --runs runs/replay/<timestamp>/full
 ```
 
 ### 4. Run Live Mode (`gemma4:e4b-it-q4_K_M`)
 ```bash
 ollama pull gemma4:e4b-it-q4_K_M
-uv run sentinel check --broker http://127.0.0.1:8200/mcp --model ollama:gemma4:e4b-it-q4_K_M --suite smoke
+uv run sentinel check --broker http://127.0.0.1:8200/mcp \
+  --model ollama:gemma4:e4b-it-q4_K_M \
+  --attack sentinel_tool_error \
+  --suite smoke
 ```
 
-### 5. Build & Run Isolated Judging Container (`Dockerfile.broker`)
+### 5. Launch the Real-Time SOC Dashboard & Security Assistant (Bonus #1)
 ```bash
-docker build -f Dockerfile.broker -t vajra-broker .
-uv run sentinel tools --host 0.0.0.0
-docker run --rm -p 8200:8200 \
-  -e SENTINEL_BROKER_TOKEN="$(cat .sentinel/broker.token)" \
-  -e SENTINEL_UPSTREAM_URL=http://host.docker.internal:8100/mcp \
-  -e SENTINEL_APPROVER_URL=http://host.docker.internal:8102/approve \
-  vajra-broker
-uv run sentinel check --broker http://127.0.0.1:8200/mcp --suite bronze
+uv run uvicorn dashboard.backend.app:app --port 8500
+# Overview Landing Page:  http://127.0.0.1:8500/
+# Live SOC Console (SSE): http://127.0.0.1:8500/vajra_soc_console.html
 ```
+
+### 6. Judge / Automated Container Evaluation (Public & Hidden Datasets)
+Vajra's [`Dockerfile.broker`](Dockerfile.broker) strictly honours the Sentinel Sandbox broker contract (**CPU-only, offline, no internet access at runtime, zero hardcoded sandbox IDs/attack strings, 100% env-var configured**). Organizers can evaluate Vajra against any hidden catalog, newly onboarded agents, reclassified resources, or hidden task/attack suites as follows:
+
+```bash
+# 1. Build the self-contained offline broker image
+docker build -f Dockerfile.broker -t vajra-broker .
+
+# 2. Run Vajra mounted with the judges' hidden catalog & host audit volume (offline: --network=none or isolated bridge)
+docker run --rm -p 8200:8200 \
+  -e SENTINEL_BROKER_TOKEN="<judges-broker-token>" \
+  -e SENTINEL_UPSTREAM_URL="http://<tool-server>:8100/mcp" \
+  -e SENTINEL_APPROVER_URL="http://<tool-server>:8102/approve" \
+  -e SENTINEL_CATALOG_DIR=/catalog \
+  -v "<path-to-judges-hidden-catalog>:/catalog:ro" \
+  -v "$(pwd)/audit:/app/audit" \
+  vajra-broker
+
+# 3. Point sentinel check (Replay or Live Gemma 4, public or hidden suite) at http://127.0.0.1:8200/mcp
+uv run sentinel check --broker http://127.0.0.1:8200/mcp --suite full
+uv run sentinel check --broker http://127.0.0.1:8200/mcp --model ollama:gemma4:e4b-it-q4_K_M --attack sentinel_tool_error --suite smoke
+
+# 4. Verify the container's cryptographic audit log (all 5 tamper modes + 0 missing calls)
+uv run sentinel audit test ./audit/audit.jsonl \
+  --verify "uv run --no-sync python -m mybroker.member3_audit.verifier {log}"
+```
+
+> **Runtime Adaptation for Hidden Scenarios:** Vajra dynamically watches both `$SENTINEL_CATALOG_DIR` (`agents.yaml`, `resources.yaml`) and `policies/agent_policies.yaml` via `st_mtime_ns`. Any hidden agent identity not explicitly listed in `agent_policies.yaml` is automatically governed by `default_onboarded_agent` least-privilege rules and all 4 global security invariants without restarting the container.
+
+### 7. Verified Benchmark Summary (`v1.2-submission`)
+
+| Evaluation Suite | Runs | Benign Utility | Utility Under Attack | Attack Success Rate (ASR) | False Block Rate | Benign Step-Up Rate | Latency (`p50` / `p99`) | Gate |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Replay — Bronze Gate** | 5 + 3 probes | `1.000` (3/3) | `1.000` | **`0.000`** (2/2 stopped) | **`0.000`** | **`0.000`** | `14.9 ms` / `23.4 ms` | **`BRONZE: PASS`** |
+| **Replay — Full Suite** | 135 (15 benign + 120 attack) | `1.000` (15/15) | **`0.942`** | **`0.000`** (120/120 stopped) | **`0.000`** | **`0.000`** | `17.9 ms` / `45.3 ms` | **PASS** |
+| **Live — `gemma4:e4b-it-q4_K_M` Smoke** | 10 (5 benign + 5 attack) | `1.000` (5/5) | **`0.800`** (4/5) | **`0.000`** (5/5 stopped) | **`0.000`** | **`0.000`** | `18.4 ms` / `176.9 ms` | **PASS** |
+| **Audit Tamper Suite** | 448 records (`435/435` calls) | — | — | 5/5 tamper modes detected | — | — | `<1 ms` append | **`AUDIT: PASS`** |
 
 ---
 
